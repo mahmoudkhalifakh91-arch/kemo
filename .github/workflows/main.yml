@@ -1,0 +1,93 @@
+name: Build POS
+on:
+  push:
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: "3.50.1"
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: "${{ env.FLUTTER_VERSION }}", channel: stable }
+      - run: flutter create . --platforms=android --org com.khalifatech --project-name khalifa_pos
+      # & في ملف XML لازم تتكتب &amp; (وفي sed لازم \& علشان متتفسرش)
+      - run: sed -i 's/android:label="[^"]*"/android:label="HAZEM\&amp;KAREEM"/' android/app/src/main/AndroidManifest.xml
+      - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
+      - run: python3 scripts/android_notifications.py
+      - run: flutter pub get
+      # تأكيد إن النسخ المتوافقة هي اللي اتحلّت (يظهر في اللوج للمراجعة)
+      - run: flutter pub deps --style=compact | grep -E "image |archive " || true
+      - run: cp -r platform_assets/android/. android/app/src/main/res/
+      - run: flutter test
+      - name: Disable Android lint (crashes on JDK 17)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/no-lint.gradle <<'GRADLE'
+          allprojects {
+            tasks.configureEach { t ->
+              if (t.name.startsWith('lintVital')) { t.enabled = false }
+            }
+          }
+          GRADLE
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: gradle-${{ env.FLUTTER_VERSION }}-
+      # نسخة واحدة تشتغل على موبايلات 32 و 64 بت
+      # Maven Central ساعات بيرد 429 (Too Many Requests) فبنعيد المحاولة لحد 4 مرات
+      - name: Build APK (مع إعادة المحاولة)
+        run: |
+          for i in 1 2 3 4; do
+            flutter build apk --release && exit 0
+            echo "Build failed (attempt $i). Retrying in 60s..."
+            sleep 60
+          done
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with: { name: HazemKareem-Android, path: build/app/outputs/flutter-apk/app-release.apk }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: "${{ env.FLUTTER_VERSION }}", channel: stable }
+      - run: flutter create . --platforms=windows --org com.khalifatech --project-name khalifa_pos
+      - run: flutter pub get
+      - run: cp platform_assets/windows/app_icon.ico windows/runner/resources/app_icon.ico
+        shell: bash
+      # VS الجديد بيرفض مكتبة الإشعارات لأنها بتستخدم coroutine قديمة، فبنسكّت التحذير ده
+      - run: flutter build windows --release
+        env:
+          CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+      - uses: actions/upload-artifact@v4
+        with: { name: HazemKareem-Windows-x64, path: build/windows/x64/runner/Release }
+
+  web32:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: "${{ env.FLUTTER_VERSION }}", channel: stable }
+      - run: flutter create . --platforms=web --project-name khalifa_pos
+      - run: flutter pub get
+      - run: cp -r platform_assets/web/. web/
+      - run: flutter build web --release --no-web-resources-cdn
+      # start_pos.bat و server.ps1 اختياريين: لو مش موجودين في scripts/ بنكمّل من غيرهم
+      - run: |
+          mkdir -p out/app
+          cp -r build/web/. out/app/
+          for f in scripts/start_pos.bat scripts/server.ps1; do
+            if [ -f "$f" ]; then cp "$f" out/; else echo "WARNING: $f not found, skipping"; fi
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: HazemKareem-PC32-Web, path: out }
