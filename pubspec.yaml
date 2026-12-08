@@ -1,0 +1,46 @@
+name: khalifa_pos
+description: Khalifa Tech POS - نظام كاشير للمحلات
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  shared_preferences: ^2.3.0
+  http: ^1.2.0 # بنكلم Firebase Auth و Firestore بواجهة REST
+  flutter_local_notifications: 19.5.0
+  timezone: ^0.10.0
+  pdf: ^3.11.0
+  printing: ^5.13.0
+  crypto: ^3.0.3
+  file_selector: ^1.0.3
+  # مثبّتين على نسخ متوافقة: image 4.11.0 كانت بتنادي decodeLazy الغير موجودة في archive 4.0.9 وبتكسر الـ build
+  image: 4.10.2
+  archive: ^4.0.9 # بنقرا بيه ملفات xlsx (جاي مع image أصلاً)
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png
+    - assets/icon.png
+    - assets/products/
+  fonts:
+    - family: Cairo
+      fonts:
+        - asset: assets/fonts/Cairo-400.ttf
+          weight: 400
+        - asset: assets/fonts/Cairo-600.ttf
+          weight: 600
+        - asset: assets/fonts/Cairo-700.ttf
+          weight: 700
+        - asset: assets/fonts/Cairo-800.ttf
+          weight: 800

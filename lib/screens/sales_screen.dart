@@ -1,0 +1,750 @@
+import 'package:flutter/material.dart';
+
+import '../core/format.dart';
+import '../core/models.dart';
+import '../platform_stub.dart' if (dart.library.js_interop) '../platform_web.dart' as platform;
+import '../invoice/invoice_preview.dart';
+import '../product_image.dart';
+import '../store.dart';
+import '../theme.dart';
+import '../widgets.dart';
+import 'bulk_dialog.dart';
+import '../core/responsive.dart';
+
+class SalesScreen extends StatefulWidget {
+  const SalesScreen({super.key, required this.store});
+  final PosStore store;
+  @override
+  State<SalesScreen> createState() => _SalesScreenState();
+}
+
+class _SalesScreenState extends State<SalesScreen> {
+  final _search = TextEditingController();
+  final _focus = FocusNode();
+  String? _category; // null = كل الأصناف
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _add(Product p) {
+    if (p.isBulk) {
+      showBulkDialog(context, widget.store, p);
+    } else {
+      guard(context, () => widget.store.addToCart(p.id));
+    }
+  }
+
+  /// قارئ الباركود USB بيكتب الكود وبعده Enter
+  void _onSubmit(String value) {
+    final code = value.trim();
+    if (code.isEmpty) return;
+    final matches = widget.store.data.products.where((p) => p.barcode == code);
+    if (matches.isNotEmpty) {
+      _add(matches.first);
+      _search.clear();
+      setState(() {});
+    }
+    _focus.requestFocus();
+  }
+
+  Future<void> _checkout(double discount, int? customerId, String name, String phone, double? paid) async {
+    final Sale sale;
+    try {
+      sale = widget.store.checkout(
+        discount: discount,
+        customerId: customerId,
+        customerName: name,
+        customerPhone: phone,
+        paid: paid,
+      );
+    } catch (e) {
+      toast(context, '$e', error: true);
+      return;
+    }
+    toast(context, 'اكتملت عملية البيع');
+    await showInvoice(context, widget.store, sale);
+  }
+
+  Widget _pill(String label, bool selected, VoidCallback onTap) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: Material(
+        color: selected ? scheme.primary : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tile(Product p) {
+    final scheme = Theme.of(context).colorScheme;
+    final out = p.stock <= 0;
+    final stockColor = (out || p.isLow) ? Colors.red.shade600 : Colors.green.shade700;
+    final hint = Theme.of(context).hintColor;
+
+    Widget badge(String text, Color bg) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700),
+          ),
+        );
+
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: out ? null : () => _add(p),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: 84,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ProductImage(image: p.image, radius: 0),
+                  if (out)
+                    Container(
+                      color: Colors.black54,
+                      alignment: Alignment.center,
+                      child: const Text(
+                        'نفدت الكمية',
+                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  if (p.category.isNotEmpty)
+                    PositionedDirectional(
+                      top: 6,
+                      start: 6,
+                      end: 6,
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: badge(p.category, Brand.navy700.withAlpha(215)),
+                      ),
+                    ),
+                  if (!out && p.isLow)
+                    PositionedDirectional(
+                      bottom: 6,
+                      end: 6,
+                      child: badge('مخزون منخفض', Colors.red.shade600),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      p.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, height: 1.3),
+                    ),
+                    if (p.partLine.isNotEmpty)
+                      Text(
+                        p.partLine,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: hint),
+                      ),
+                    const Spacer(),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: p.isBulk
+                              ? Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'شيكارة: ${egp(p.bagPrice)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w800,
+                                        color: scheme.primary,
+                                      ),
+                                    ),
+                                    Text(
+                                      'كيلو: ${egp(p.sellPrice)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 11.5, color: hint),
+                                    ),
+                                  ],
+                                )
+                              : Text(
+                                  p.isMeter ? '${egp(p.sellPrice)} / متر' : (p.isKilo ? '${egp(p.sellPrice)} / كجم' : egp(p.sellPrice)),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    color: scheme.primary,
+                                  ),
+                                ),
+                        ),
+                        Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: out ? Theme.of(context).disabledColor : scheme.primary,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Icon(
+                            p.isBulk ? Icons.scale : Icons.add_shopping_cart,
+                            size: 16,
+                            color: scheme.onPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      out ? 'نفدت الكمية' : 'متوفر: ${p.stockShort}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: stockColor),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _products() {
+    final all = widget.store.data.products;
+    final q = _search.text.trim().toLowerCase();
+    final categories = <String>{
+      for (final p in all)
+        if (p.category.isNotEmpty) p.category,
+    }.toList();
+    if (_category != null && !categories.contains(_category)) _category = null;
+    final list = all
+        .where(
+          (p) =>
+              (_category == null || p.category == _category) &&
+              p.searchText.contains(q),
+        )
+        .toList();
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        Card(
+          margin: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _search,
+                  focusNode: _focus,
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: _onSubmit,
+                  decoration: InputDecoration(
+                    hintText: 'ابحث عن منتج أو امسح الباركود...',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: platform.canScanBarcode
+                        ? IconButton(
+                            tooltip: 'مسح الباركود بالكاميرا',
+                            icon: const Icon(Icons.qr_code_scanner),
+                            onPressed: () async {
+                              final code = await platform.scanBarcode();
+                              if (code == null || !mounted) return;
+                              _search.text = code;
+                              _onSubmit(code);
+                              setState(() {});
+                            },
+                          )
+                        : null,
+                  ),
+                ),
+                if (categories.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: scheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _pill('كل الأصناف', _category == null, () => setState(() => _category = null)),
+                          for (final c in categories) _pill(c, _category == c, () => setState(() => _category = c)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: list.isEmpty
+              ? const EmptyState('لا توجد منتجات')
+              : GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 220,
+                    mainAxisExtent: scaledExtent(context, 232),
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                  ),
+                  itemCount: list.length,
+                  itemBuilder: (context, i) => _tile(list[i]),
+                ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    return LayoutBuilder(
+      builder: (context, size) {
+        if (size.maxWidth >= Breakpoints.splitSales) {
+          return Row(
+            children: [
+              Expanded(flex: 6, child: _products()),
+              Expanded(
+                flex: 5,
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: CartPanel(store: store, onCheckout: _checkout),
+                ),
+              ),
+            ],
+          );
+        }
+        return Column(
+          children: [
+            Expanded(child: _products()),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+                icon: const Icon(Icons.shopping_cart, color: Brand.gold300),
+                label: Text(
+                  'السلة (${store.cartCount} بند)  -  ${egp(store.cartTotal)}',
+                ),
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  useSafeArea: true,
+                  builder: (sheet) => Padding(
+                    padding: EdgeInsets.only(
+                      bottom: MediaQuery.viewInsetsOf(sheet).bottom,
+                    ),
+                    child: FractionallySizedBox(
+                      heightFactor: 0.9,
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: ListenableBuilder(
+                          listenable: store,
+                          builder: (_, __) => CartPanel(
+                            store: store,
+                            onCheckout: (d, c, n, p, pd) {
+                              Navigator.pop(sheet);
+                              _checkout(d, c, n, p, pd);
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _QtyBtn extends StatelessWidget {
+  const _QtyBtn({required this.icon, required this.onTap});
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            border: Border.all(color: cardBorder(context)),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(
+            icon,
+            size: 20,
+            color: onTap == null ? Theme.of(context).disabledColor : null,
+          ),
+        ),
+      );
+}
+
+class CartPanel extends StatefulWidget {
+  const CartPanel({super.key, required this.store, required this.onCheckout});
+  final PosStore store;
+  final void Function(double discount, int? customerId, String name, String phone, double? paid) onCheckout;
+  @override
+  State<CartPanel> createState() => _CartPanelState();
+}
+
+class _CartPanelState extends State<CartPanel> {
+  final _discount = TextEditingController();
+  final _paid = TextEditingController();
+  final _name = TextEditingController();
+  final _phone = TextEditingController();
+
+  @override
+  void dispose() {
+    _discount.dispose();
+    _paid.dispose();
+    _name.dispose();
+    _phone.dispose();
+    super.dispose();
+  }
+
+  Future<void> _editQuantity(CartLine l, Product p) async {
+    final unit = p.labelFor(l.soldAs);
+    final c = TextEditingController(text: num2(l.quantity));
+    final value = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(p.name),
+        content: field(
+          c,
+          'الكمية ($unit)',
+          number: true,
+          onSubmitted: (v) => Navigator.pop(d, v),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(d, c.text),
+            child: const Text('حفظ'),
+          ),
+        ],
+      ),
+    );
+    if (value == null || !mounted) return;
+    final q = parseNum(value);
+    if (q == null) {
+      toast(context, 'ادخل رقم صحيح', error: true);
+    } else {
+      guard(context, () => widget.store.setLineQuantity(l.id, q));
+    }
+  }
+
+  /// بند في السلة: صورة + اسم + طريقة البيع + التحكم في الكمية.
+  Widget _cartLine(CartLine l, Product p, Color border) {
+    final store = widget.store;
+    final hint = Theme.of(context).hintColor;
+    final unit = p.labelFor(l.soldAs);
+    final step = (l.soldAs == soldKilo || l.soldAs == soldMeter) ? 0.5 : 1.0;
+    final bag = l.soldAs == soldBag;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: border))),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              ProductImage(image: p.image, width: 44, height: 44),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      p.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    Text(
+                      '${egp(l.unitPrice)} / $unit${bag ? ' (${num2(l.bagWeightKg)} كجم)' : ''}',
+                      style: TextStyle(fontSize: 11.5, color: hint),
+                    ),
+                    if (l.note.isNotEmpty)
+                      Text(l.note, style: const TextStyle(fontSize: 11, color: Brand.gold700)),
+                  ],
+                ),
+              ),
+              InkWell(
+                onTap: () => store.removeLine(l.id),
+                borderRadius: BorderRadius.circular(8),
+                child: const Padding(
+                  padding: EdgeInsets.all(9),
+                  child: Icon(Icons.delete_outline, size: 22, color: Colors.red),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              _QtyBtn(
+                icon: Icons.remove,
+                onTap: () => guard(context, () => store.setLineQuantity(l.id, l.quantity - step)),
+              ),
+              InkWell(
+                onTap: () => _editQuantity(l, p),
+                child: Container(
+                  width: 64,
+                  height: 38,
+                  alignment: Alignment.center,
+                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: border),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    num2(l.quantity),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              _QtyBtn(
+                icon: Icons.add,
+                onTap: () => guard(context, () => store.setLineQuantity(l.id, l.quantity + step)),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(unit, style: TextStyle(fontSize: 12, color: hint)),
+              ),
+              Text(
+                egp(l.lineTotal),
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final scheme = Theme.of(context).colorScheme;
+    final border = cardBorder(context);
+    final dark = isDark(context);
+
+    Widget shell(Widget body) => Card(
+          margin: EdgeInsets.zero,
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PanelHeader(
+                icon: Icons.shopping_cart,
+                title: 'سلة المشتريات',
+                trailing: store.cart.isEmpty
+                    ? null
+                    : Text(
+                        '${store.cartCount} بند',
+                        style: const TextStyle(
+                          color: Brand.gold200,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+              ),
+              Expanded(child: body),
+            ],
+          ),
+        );
+
+    if (store.cart.isEmpty) return shell(const EmptyState('السلة فارغة'));
+
+    final discount = _discount.text.trim().isEmpty ? 0.0 : parseNum(_discount.text);
+    final valid = discount != null && discount >= 0 && discount <= store.cartTotal;
+    final net = money(store.cartTotal - (valid ? discount : 0));
+    final paid = parseNum(_paid.text);
+
+    Widget line(String label, String value, {Color? color, double size = 14}) => Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label, style: TextStyle(fontSize: size, color: color)),
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: size,
+                color: color,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        );
+
+    // كل المحتوى في قائمة واحدة علشان يشتغل على الشاشات الصغيرة ومع ظهور الكيبورد
+    return shell(
+      ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          for (final l in store.cart.toList())
+            if (store.data.product(l.productId) case final Product p) _cartLine(l, p, border),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _name,
+                  textInputAction: TextInputAction.next,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(labelText: 'اسم العميل (اختياري)'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _phone,
+                  keyboardType: TextInputType.phone,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(labelText: 'رقم الهاتف (اختياري)'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _discount,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: 'خصم (ج.م)',
+                    errorText: valid ? null : 'خصم غير صحيح',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _paid,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(labelText: 'المبلغ المدفوع'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: dark ? Brand.navy800 : Brand.navy50,
+              border: Border.all(color: dark ? Brand.darkBorder : Brand.navy200),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'الإجمالي:',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: scheme.primary,
+                  ),
+                ),
+                Text(
+                  egp(net),
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: scheme.primary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (paid != null)
+            line(
+              paid >= net ? 'الباقي للعميل:' : 'دين على العميل (أجل):',
+              egp(money((paid - net).abs())),
+              color: paid >= net ? Colors.green.shade700 : Brand.gold700,
+            ),
+          if (store.user?.isManager ?? false)
+            line(
+              'الربح المتوقع:',
+              egp(money(store.cartProfit - (valid ? discount : 0))),
+              color: Colors.green.shade700,
+            ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+            icon: const Icon(Icons.check_circle, color: Brand.gold300),
+            onPressed: valid
+                ? () {
+                    final d = discount;
+                    final n = _name.text.trim(), ph = _phone.text.trim();
+                    final paidV = parseNum(_paid.text);
+                    // دفع أقل من الإجمالي = بيع بالأجل، ولازم نعرف العميل علشان الدين
+                    if (paidV != null && paidV < net - 0.004 && n.isEmpty && ph.isEmpty) {
+                      toast(context, 'ادخل اسم العميل أو رقم هاتفه للبيع بالأجل', error: true);
+                      return;
+                    }
+                    _discount.clear();
+                    _paid.clear();
+                    _name.clear();
+                    _phone.clear();
+                    widget.onCheckout(d, null, n, ph, paidV);
+                  }
+                : null,
+            label: const Text(
+              'إتمام البيع',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
