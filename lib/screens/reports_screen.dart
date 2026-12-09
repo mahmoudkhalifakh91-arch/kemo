@@ -19,6 +19,28 @@ class ReportsScreen extends StatefulWidget {
 
 class _ReportsScreenState extends State<ReportsScreen> {
   String _query = '';
+  DateTimeRange? _range;
+  int _limit = 50;
+
+  static String _dText(DateTime d) => arabicDigits('${d.day}/${d.month}/${d.year}');
+
+  Future<void> _pickRange() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(now.year, now.month, now.day + 1),
+      initialDateRange: _range,
+      helpText: 'اختار الفترة',
+      saveText: 'تطبيق',
+    );
+    if (picked != null) {
+      setState(() {
+        _range = picked;
+        _limit = 50;
+      });
+    }
+  }
 
   Widget _summary(String title, Color color, Map<String, String> rows) => SizedBox(
         width: 340,
@@ -150,12 +172,21 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final store = widget.store;
     final d = store.data;
     final manager = store.user?.isManager ?? false;
-    final invoices = d.sales
-        .where(
-          (s) => invoiceLabel(s.number).toLowerCase().contains(_query.toLowerCase()) || '${s.number}'.contains(_query) || s.customerName.contains(_query) || s.customerPhone.contains(_query),
-        )
-        .take(200)
-        .toList();
+    final q = _query.toLowerCase();
+    final range = _range;
+    final from = range == null ? null : DateTime(range.start.year, range.start.month, range.start.day);
+    final to = range == null ? null : DateTime(range.end.year, range.end.month, range.end.day + 1);
+    final matched = d.sales.where((s) {
+      if (from != null && s.date.isBefore(from)) return false;
+      if (to != null && !s.date.isBefore(to)) return false;
+      if (q.isEmpty) return true;
+      return invoiceLabel(s.number).toLowerCase().contains(q) ||
+          '${s.number}'.contains(q) ||
+          s.customerName.toLowerCase().contains(q) ||
+          s.customerPhone.contains(q);
+    }).toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+    final invoices = matched.take(_limit).toList();
 
     return ListView(
       padding: const EdgeInsets.all(12),
@@ -187,10 +218,42 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ],
         const SectionTitle('سجل الفواتير'),
         TextField(
-          onChanged: (v) => setState(() => _query = v.trim()),
+          onChanged: (v) => setState(() {
+            _query = v.trim();
+            _limit = 50;
+          }),
           decoration: const InputDecoration(
-            hintText: 'بحث برقم الفاتورة أو اسم العميل',
+            hintText: 'بحث برقم الفاتورة أو اسم العميل أو رقم التليفون',
             prefixIcon: Icon(Icons.search),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _pickRange,
+              icon: const Icon(Icons.date_range),
+              label: Text(range == null ? 'بحث بالتاريخ (اختار الفترة)' : '${_dText(range.start)}  -  ${_dText(range.end)}'),
+            ),
+            if (range != null)
+              TextButton.icon(
+                onPressed: () => setState(() {
+                  _range = null;
+                  _limit = 50;
+                }),
+                icon: const Icon(Icons.close),
+                label: const Text('مسح التاريخ'),
+              ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text(
+            'عدد الفواتير: ${matched.length}  •  إجمالي: ${egp(matched.fold<double>(0, (a, s) => a + s.total))}',
+            style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ),
         if (invoices.isEmpty) const EmptyState('لا توجد فواتير'),
@@ -277,6 +340,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     ],
                   ),
                 ],
+              ),
+            ),
+          ),
+        if (matched.length > invoices.length)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Center(
+              child: OutlinedButton(
+                onPressed: () => setState(() => _limit += 50),
+                child: Text('عرض المزيد (${matched.length - invoices.length} فاتورة كمان)'),
               ),
             ),
           ),
