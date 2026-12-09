@@ -289,6 +289,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       'ربح: ${egp(s.profit)}',
                       style: const TextStyle(color: Colors.green),
                     ),
+                  if (s.editOpen)
+                    Text(
+                      'التعديل مفتوح للموظفين على الفاتورة دي',
+                      style: TextStyle(color: Colors.blue.shade800, fontWeight: FontWeight.w700),
+                    ),
                   if (s.isCredit)
                     Text(
                       'آجل: المدفوع ${egp(s.paid)} • المتبقي ${egp(s.due)}',
@@ -307,7 +312,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         icon: const Icon(Icons.print),
                         label: const Text('طباعة'),
                       ),
+                      if (!manager)
+                        TextButton.icon(
+                          icon: Icon(s.editOpen ? Icons.edit : Icons.lock_outline),
+                          label: Text(s.editOpen ? 'تعديل (مفتوح من المدير)' : 'التعديل للمدير بس'),
+                          onPressed: s.editOpen
+                              ? () => showDialog<void>(
+                                    context: context,
+                                    builder: (_) => _EditInvoiceDialog(store: store, sale: s),
+                                  )
+                              : () => toast(context, 'اطلب من المدير يفتح لك تعديل الفاتورة دي'),
+                        ),
                       if (manager) ...[
+                        TextButton.icon(
+                          icon: Icon(s.editOpen ? Icons.lock_open : Icons.lock_outline),
+                          label: Text(s.editOpen ? 'قفل التعديل' : 'فتح تعديل للموظفين'),
+                          onPressed: () => guard(
+                            context,
+                            () => store.mutate((d) => d.setSaleEditOpen(s.number, !s.editOpen)),
+                            s.editOpen ? 'تم قفل التعديل' : 'تم فتح التعديل للموظفين على الفاتورة دي',
+                          ),
+                        ),
                         TextButton.icon(
                           icon: const Icon(Icons.assignment_return),
                           label: const Text('مرتجع'),
@@ -394,7 +419,12 @@ class _EditInvoiceDialogState extends State<_EditInvoiceDialog> {
     final ok = guard(
       context,
       () => widget.store.mutate(
-        (d) => d.editSale(widget.sale.number, quantities.cast<double>(), discount),
+        (d) => d.editSale(
+          widget.sale.number,
+          quantities.cast<double>(),
+          discount,
+          byManager: widget.store.user?.isManager ?? false,
+        ),
       ),
       'تم حفظ تعديلات الفاتورة',
     );

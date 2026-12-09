@@ -346,10 +346,14 @@ class PosData {
   }
 
   /// [quantities] بنفس ترتيب بنود الفاتورة، و 0 معناها حذف البند.
-  Sale editSale(int number, List<double> quantities, double discount) {
+  /// [byManager] = false للموظف: مسموح بس لو المدير فتح تعديل الفاتورة دي، وبيتقفل بعد الحفظ.
+  Sale editSale(int number, List<double> quantities, double discount, {bool byManager = true}) {
     final i = sales.indexWhere((s) => s.number == number);
     if (i < 0) throw PosException('الفاتورة غير موجودة');
     final old = sales[i];
+    if (!byManager && !old.editOpen) {
+      throw PosException('تعديل الفواتير للمدير بس. اطلب منه يفتح لك التعديل على الفاتورة دي');
+    }
     if (returns.any((r) => r.saleNumber == number)) throw PosException('الفاتورة عليها مرتجعات، لا يمكن تعديلها');
     if (quantities.length != old.items.length) throw PosException('بيانات غير متطابقة');
     final items = <SaleItem>[];
@@ -391,6 +395,15 @@ class PosData {
     sales[i] = updated;
     addLog('تعديل فاتورة', 'فاتورة ${old.number}: ${old.total} → ${updated.total}');
     return updated;
+  }
+
+  /// المدير بس (التحقق في الواجهة والقواعد): فتح/قفل تعديل فاتورة للموظفين.
+  void setSaleEditOpen(int number, bool open) {
+    final i = sales.indexWhere((s) => s.number == number);
+    if (i < 0) throw PosException('الفاتورة غير موجودة');
+    if (sales[i].editOpen == open) return;
+    sales[i] = sales[i].withEditOpen(open);
+    addLog(open ? 'فتح تعديل فاتورة' : 'قفل تعديل فاتورة', 'فاتورة $number');
   }
 
   void deleteSale(int number) {

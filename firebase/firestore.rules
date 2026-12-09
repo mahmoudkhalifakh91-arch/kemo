@@ -83,8 +83,16 @@ service cloud.firestore {
                       && request.resource.data.cashierUid == request.auth.uid
                       && request.resource.data.items is list
                       && request.resource.data.items.size() > 0
-                      && request.resource.data.items.size() <= 200;
-        allow update: if managerOf(shopId);
+                      && request.resource.data.items.size() <= 200
+                      && request.resource.data.get('editOpen', false) == false;
+        // المدير يعدّل أي حاجة. الموظف يعدّل بس لو المدير فاتح تعديل الفاتورة دي،
+        // وفي الحقول المسموحة بس، ولازم يقفل editOpen في نفس الحفظ.
+        allow update: if managerOf(shopId)
+                      || (inShop(shopId)
+                          && resource.data.get('editOpen', false) == true
+                          && request.resource.data.get('editOpen', false) == false
+                          && request.resource.data.diff(resource.data).affectedKeys()
+                               .hasOnly(['items', 'discount', 'paidAmount', 'editOpen', 'updatedAt']));
         allow delete: if managerOf(shopId);
       }
 
