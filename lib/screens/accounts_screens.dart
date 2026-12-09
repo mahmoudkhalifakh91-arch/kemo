@@ -133,6 +133,8 @@ class _StatementScreenState extends State<StatementScreen> {
     return StatementDoc(
       storeName: st.storeName,
       thanksText: st.thanksText,
+      storeAddress: st.storeAddress,
+      storePhone: st.storePhone,
       logo: st.storeLogo.isEmpty ? null : base64Decode(st.storeLogo),
       partyLabel: widget.partyLabel,
       partyName: widget.title,
@@ -251,6 +253,35 @@ class _StatementScreenState extends State<StatementScreen> {
                   ],
                 ),
                 const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: data.balance > 0 ? () => widget.onPay(context) : null,
+                      icon: const Icon(Icons.payments),
+                      label: Text(widget.payLabel),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => showStatementPreview(context, _doc(view)),
+                      icon: const Icon(Icons.print),
+                      label: const Text('طباعة / PDF'),
+                    ),
+                    if (widget.reminderText != null && data.balance > 0)
+                      OutlinedButton.icon(
+                        onPressed: () => shareViaWhatsApp(
+                          context,
+                          pdf: null,
+                          fileName: '',
+                          text: widget.reminderText!(data.balance),
+                          phone: widget.phone,
+                        ),
+                        icon: const Icon(Icons.share),
+                        label: const Text('تذكير واتساب'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(14),
@@ -283,35 +314,6 @@ class _StatementScreenState extends State<StatementScreen> {
                 ),
                 if (view.rows.isEmpty) EmptyState(view.filtered ? 'لا توجد حركات في الفترة دي' : 'لا توجد حركات'),
                 Card(child: Column(children: rows)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: data.balance > 0 ? () => widget.onPay(context) : null,
-                      icon: const Icon(Icons.payments),
-                      label: Text(widget.payLabel),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => showStatementPreview(context, _doc(view)),
-                      icon: const Icon(Icons.print),
-                      label: const Text('طباعة / PDF'),
-                    ),
-                    if (widget.reminderText != null && data.balance > 0)
-                      OutlinedButton.icon(
-                        onPressed: () => shareViaWhatsApp(
-                          context,
-                          pdf: null,
-                          fileName: '',
-                          text: widget.reminderText!(data.balance),
-                          phone: widget.phone,
-                        ),
-                        icon: const Icon(Icons.share),
-                        label: const Text('تذكير واتساب'),
-                      ),
-                  ],
-                ),
               ],
             );
           },

@@ -385,6 +385,8 @@ class PosStore extends ChangeNotifier implements SyncHost {
         ..darkMode = old.darkMode
         ..storeName = old.storeName
         ..thanksText = old.thanksText
+        ..storeAddress = old.storeAddress
+        ..storePhone = old.storePhone
         ..storeLogo = old.storeLogo
         ..alertsOn = old.alertsOn
         ..alertHour = old.alertHour;

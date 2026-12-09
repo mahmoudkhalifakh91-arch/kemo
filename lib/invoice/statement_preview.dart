@@ -53,7 +53,8 @@ class _StatementPreviewState extends State<StatementPreview> {
   /// بنحوّل الكشف لصورة علشان العربي يطلع مظبوط 100% في الـ PDF (زي الفاتورة).
   Future<Uint8List> _buildPdf() async {
     final logo = widget.doc.logo;
-    if (logo != null) await precacheImage(MemoryImage(logo), context);
+    await precacheImage(const AssetImage('assets/logo.png'), context);
+    if (logo != null && mounted) await precacheImage(MemoryImage(logo), context);
     await WidgetsBinding.instance.endOfFrame;
     final pdf = pw.Document();
     if (_paper == StatementPaper.mm80) {

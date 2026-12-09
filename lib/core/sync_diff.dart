@@ -176,6 +176,8 @@ SyncCollection? syncCollectionByName(String name) {
 Map<String, dynamic> syncSettingsJson(AppSettings s) => {
       'storeName': s.storeName,
       'thanksText': s.thanksText,
+      'storeAddress': s.storeAddress,
+      'storePhone': s.storePhone,
       'storeLogo': s.storeLogo,
       'alertsOn': s.alertsOn,
       'alertHour': s.alertHour,
@@ -186,6 +188,8 @@ Map<String, dynamic> syncSettingsJson(AppSettings s) => {
 void applySyncSettings(AppSettings s, Map<String, dynamic> j) {
   s.storeName = j['storeName'] as String? ?? s.storeName;
   s.thanksText = j['thanksText'] as String? ?? s.thanksText;
+  s.storeAddress = j['storeAddress'] as String? ?? s.storeAddress;
+  s.storePhone = j['storePhone'] as String? ?? s.storePhone;
   s.storeLogo = j['storeLogo'] as String? ?? s.storeLogo;
   s.alertsOn = j['alertsOn'] as bool? ?? s.alertsOn;
   s.alertHour = ((j['alertHour'] as num?)?.toInt() ?? s.alertHour).clamp(0, 23);

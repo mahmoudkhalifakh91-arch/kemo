@@ -36,6 +36,14 @@ Widget _ltr(String s, {double size = 11.5, FontWeight weight = FontWeight.w600, 
       ),
     );
 
+/// شعار التطبيق (Khalifa Tech) — بيظهر على اليمين في رأس الكشف.
+Widget _appLogo(double h) => Image.asset(
+      'assets/logo.png',
+      height: h,
+      fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+    );
+
 Widget _kv(String k, String v, {bool bold = false}) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
@@ -132,11 +140,19 @@ class StatementReceipt extends StatelessWidget {
                 // رأس الكشف
                 Column(
                   children: [
-                    if (doc.logo != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Image.memory(doc.logo!, height: 48),
-                      ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        SizedBox(width: 84, child: Align(alignment: AlignmentDirectional.centerStart, child: _appLogo(24))),
+                        Expanded(
+                          child: Center(
+                            child: doc.logo == null ? const SizedBox.shrink() : Image.memory(doc.logo!, height: 44, fit: BoxFit.contain),
+                          ),
+                        ),
+                        const SizedBox(width: 84),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
                     Text(
                       doc.storeName,
                       textAlign: TextAlign.center,
@@ -236,7 +252,7 @@ class StatementReceipt extends StatelessWidget {
                 const _Dashed(),
                 const SizedBox(height: 12),
                 Text(
-                  '${doc.thanksText}\nنرحب بكم دائماً في ${doc.storeName}',
+                  '${doc.thanksText}\nنرحب بكم دائماً في ${doc.storeName}${doc.storeAddress.isEmpty ? '' : '\n${doc.storeAddress}'}${doc.storePhone.isEmpty ? '' : '\nللتواصل: ${doc.storePhone}'}',
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 11, color: _muted, height: 1.7),
                 ),
@@ -337,20 +353,37 @@ class StatementA4Pages extends StatelessWidget {
         height: 60,
         child: Row(
           children: [
-            if (doc.logo != null)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(end: 12),
-                child: Image.memory(doc.logo!, height: 52),
-              ),
+            // يمين: شعار التطبيق
+            SizedBox(width: 170, child: Align(alignment: AlignmentDirectional.centerStart, child: _appLogo(44))),
+            // النص: شعار المحل + اسمه
             Expanded(
-              child: Text(
-                doc.storeName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (doc.logo != null)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 10),
+                      child: Image.memory(doc.logo!, height: 52, fit: BoxFit.contain),
+                    ),
+                  Flexible(
+                    child: Text(
+                      doc.storeName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
               ),
             ),
-            const Text('كشف حساب', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+            // شمال: عنوان الكشف
+            const SizedBox(
+              width: 170,
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: Text('كشف حساب', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+              ),
+            ),
           ],
         ),
       ),
@@ -566,6 +599,18 @@ class StatementA4Pages extends StatelessWidget {
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 11, color: _muted),
           ),
+          if (doc.storeAddress.isNotEmpty || doc.storePhone.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                [
+                  if (doc.storeAddress.isNotEmpty) doc.storeAddress,
+                  if (doc.storePhone.isNotEmpty) 'للتواصل: ${doc.storePhone}',
+                ].join('  •  '),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 11, color: _muted),
+              ),
+            ),
         ],
       );
 }

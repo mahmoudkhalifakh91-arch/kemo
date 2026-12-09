@@ -233,7 +233,7 @@ class InvoicePage extends StatelessWidget {
                 const _Dashed(),
                 const SizedBox(height: 12),
                 Text(
-                  '${settings.thanksText}\nنرحب بكم دائماً في ${settings.storeName}',
+                  '${settings.thanksText}\nنرحب بكم دائماً في ${settings.storeName}${settings.storeAddress.isEmpty ? '' : '\n${settings.storeAddress}'}${settings.storePhone.isEmpty ? '' : '\nللتواصل: ${settings.storePhone}'}',
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 11, color: _muted, height: 1.7),
                 ),

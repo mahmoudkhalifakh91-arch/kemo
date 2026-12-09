@@ -457,6 +457,9 @@ class AppSettings {
   bool darkMode;
   String storeName, thanksText, storeLogo; // storeLogo: base64
 
+  /// عنوان المحل ورقم التواصل (بيظهروا في آخر الفاتورة والكشف لو مكتوبين).
+  String storeAddress, storePhone;
+
   /// تنبيهات المخزون: تشغيل/إيقاف، وساعة التنبيه اليومي للحد الأدنى (0-23).
   bool alertsOn;
   int alertHour;
@@ -468,6 +471,8 @@ class AppSettings {
     this.darkMode = false,
     this.storeName = 'HAZEM&KAREEM',
     this.thanksText = 'شكراً لتعاملكم معنا',
+    this.storeAddress = '',
+    this.storePhone = '',
     this.storeLogo = '',
     this.alertsOn = true,
     this.alertHour = 8,
@@ -478,6 +483,8 @@ class AppSettings {
         'darkMode': darkMode,
         'storeName': storeName,
         'thanksText': thanksText,
+        'storeAddress': storeAddress,
+        'storePhone': storePhone,
         'storeLogo': storeLogo,
         'alertsOn': alertsOn,
         'alertHour': alertHour,
@@ -488,6 +495,8 @@ class AppSettings {
         darkMode: j['darkMode'] as bool? ?? false,
         storeName: j['storeName'] as String? ?? 'HAZEM&KAREEM',
         thanksText: j['thanksText'] as String? ?? 'شكراً لتعاملكم معنا',
+        storeAddress: j['storeAddress'] as String? ?? '',
+        storePhone: j['storePhone'] as String? ?? '',
         storeLogo: j['storeLogo'] as String? ?? '',
         alertsOn: j['alertsOn'] as bool? ?? true,
         alertHour: ((j['alertHour'] as num?)?.toInt() ?? 8).clamp(0, 23),

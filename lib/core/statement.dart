@@ -133,6 +133,8 @@ class StatementDoc {
   const StatementDoc({
     required this.storeName,
     required this.thanksText,
+    this.storeAddress = '',
+    this.storePhone = '',
     required this.partyLabel,
     required this.partyName,
     required this.phone,
@@ -146,6 +148,9 @@ class StatementDoc {
   });
 
   final String storeName, thanksText;
+
+  /// عنوان المحل ورقم التواصل (اختياريين، بيظهروا في آخر الكشف).
+  final String storeAddress, storePhone;
 
   /// «العميل» أو «المورد».
   final String partyLabel, partyName, phone;
