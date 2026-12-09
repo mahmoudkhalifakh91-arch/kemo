@@ -11,6 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # رفع الملفات من موقع GitHub بيضيف ويكتب فوق بس ومبيمسحش القديم. الملفين دول اتشالوا مع الأرشفة،
+      # ولو فضلوا في الريبو بيكسروا flutter test. المسح هنا آمن حتى لو مش موجودين.
+      - run: rm -f test/archive_test.dart lib/screens/archive_screen.dart
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - uses: subosito/flutter-action@v2
