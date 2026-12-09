@@ -309,8 +309,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     children: [
                       TextButton.icon(
                         onPressed: () => showInvoice(context, store, s),
-                        icon: const Icon(Icons.print),
-                        label: const Text('طباعة'),
+                        icon: const Icon(Icons.receipt_long),
+                        label: const Text('فتح الفاتورة / طباعة'),
                       ),
                       if (!manager)
                         TextButton.icon(

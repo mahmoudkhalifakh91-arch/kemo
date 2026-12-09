@@ -1,8 +1,13 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';
+import '../core/statement.dart';
 import '../export.dart';
+import '../invoice/statement_preview.dart';
+import '../invoice/invoice_preview.dart';
 import '../store.dart';
 import '../widgets.dart';
 import '../core/device_ids.dart';
@@ -61,19 +66,6 @@ class _AmountDialogState extends State<_AmountDialog> {
 
 // ======================= كشف الحساب (عملاء وموردين) =======================
 
-class StatementEntry {
-  const StatementEntry(this.date, this.title, this.detail, {this.plus = 0, this.minus = 0});
-  final DateTime date;
-  final String title, detail;
-  final double plus, minus; // plus = بيزوّد المبلغ المستحق، minus = بينقصه
-}
-
-class StatementData {
-  const StatementData(this.entries, this.balance);
-  final List<StatementEntry> entries; // الأقدم أولاً
-  final double balance;
-}
-
 class StatementScreen extends StatefulWidget {
   const StatementScreen({
     super.key,
@@ -85,9 +77,18 @@ class StatementScreen extends StatefulWidget {
     required this.build,
     required this.onPay,
     this.reminderText,
+    this.partyLabel = 'العميل',
+    this.plusLabel = 'مدين',
+    this.minusLabel = 'دائن',
   });
   final PosStore store;
   final String title, phone, balanceLabel, payLabel;
+
+  /// «العميل» أو «المورد» (بيظهر في الطباعة).
+  final String partyLabel;
+
+  /// عناوين عمودي الزيادة والنقص في الطباعة (مدين/دائن للعميل، مشتريات/مدفوعات للمورد).
+  final String plusLabel, minusLabel;
   final StatementData Function() build;
   final Future<void> Function(BuildContext context) onPay;
   final String Function(double balance)? reminderText;
@@ -97,20 +98,64 @@ class StatementScreen extends StatefulWidget {
 }
 
 class _StatementScreenState extends State<StatementScreen> {
-  final _key = GlobalKey();
-  bool _busy = false;
+  /// فلتر التاريخ (من يوم - إلى يوم، الاتنين شاملين). null = كل الحركات.
+  DateTimeRange? _range;
 
-  Future<void> _pdf() async {
-    setState(() => _busy = true);
-    try {
-      final bytes = await boundaryToPdf(_key);
-      if (mounted) await sharePdfBytes(context, bytes, 'كشف-حساب-${widget.title}.pdf');
-    } catch (e) {
-      if (mounted) toast(context, 'تعذّر إنشاء الملف: $e', error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  static String _dText(DateTime d) => arabicDigits('${d.day}/${d.month}/${d.year}');
+
+  Future<void> _pickRange() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(now.year, now.month, now.day + 1),
+      initialDateRange: _range,
+      helpText: 'اختار الفترة',
+      saveText: 'تطبيق',
+    );
+    if (picked != null) setState(() => _range = picked);
   }
+
+  void _setRange(DateTime from, DateTime to) => setState(() => _range = DateTimeRange(start: from, end: to));
+
+  void _openSale(int number) {
+    final sale = widget.store.data.sales.where((x) => x.number == number).firstOrNull;
+    if (sale == null) {
+      toast(context, 'الفاتورة دي مش موجودة (اتحذفت)', error: true);
+      return;
+    }
+    showInvoice(context, widget.store, sale);
+  }
+
+  StatementDoc _doc(StatementView view) {
+    final st = widget.store.data.settings;
+    final r = _range;
+    return StatementDoc(
+      storeName: st.storeName,
+      thanksText: st.thanksText,
+      logo: st.storeLogo.isEmpty ? null : base64Decode(st.storeLogo),
+      partyLabel: widget.partyLabel,
+      partyName: widget.title,
+      phone: widget.phone,
+      periodText: r == null ? 'كل الحركات' : 'من ${_dText(r.start)} إلى ${_dText(r.end)}',
+      printedAt: DateTime.now(),
+      balanceLabel: widget.balanceLabel,
+      plusLabel: widget.plusLabel,
+      minusLabel: widget.minusLabel,
+      view: view,
+    );
+  }
+
+  Widget _sumLine(String k, String v, {bool bold = false}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(k),
+            Text(v, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600)),
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -119,14 +164,35 @@ class _StatementScreenState extends State<StatementScreen> {
           listenable: widget.store,
           builder: (context, _) {
             final data = widget.build();
-            var running = 0.0;
+            final range = _range;
+            final view = applyPeriod(data, from: range?.start, to: range?.end);
+            final primary = Theme.of(context).colorScheme.primary;
             final rows = <Widget>[];
-            for (final e in data.entries) {
-              running = money(running + e.plus - e.minus);
+            if (view.filtered) {
               rows.add(
                 ListTile(
                   dense: true,
-                  title: Text(e.title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  title: const Text('رصيد أول الفترة', style: TextStyle(fontWeight: FontWeight.w700)),
+                  trailing: Text(egp(view.opening), style: const TextStyle(fontWeight: FontWeight.w700)),
+                ),
+              );
+            }
+            for (final r in view.rows) {
+              final e = r.entry;
+              final saleNo = e.saleNumber;
+              rows.add(
+                ListTile(
+                  dense: true,
+                  onTap: saleNo == null ? null : () => _openSale(saleNo),
+                  title: Row(
+                    children: [
+                      Flexible(child: Text(e.title, style: const TextStyle(fontWeight: FontWeight.w700))),
+                      if (saleNo != null) ...[
+                        const SizedBox(width: 6),
+                        Icon(Icons.open_in_new, size: 14, color: primary),
+                      ],
+                    ],
+                  ),
                   subtitle: Text('${arDateTime(e.date)}${e.detail.isEmpty ? '' : '\n${e.detail}'}'),
                   isThreeLine: e.detail.isNotEmpty,
                   trailing: Column(
@@ -135,7 +201,7 @@ class _StatementScreenState extends State<StatementScreen> {
                     children: [
                       if (e.plus > 0) Text('+ ${egp(e.plus)}', style: TextStyle(color: Colors.red.shade700, fontWeight: FontWeight.w700)),
                       if (e.minus > 0) Text('- ${egp(e.minus)}', style: TextStyle(color: Colors.green.shade700, fontWeight: FontWeight.w700)),
-                      Text('الرصيد ${egp(running)}', style: const TextStyle(fontSize: 11)),
+                      Text('الرصيد ${egp(r.balance)}', style: const TextStyle(fontSize: 11)),
                     ],
                   ),
                 ),
@@ -144,43 +210,79 @@ class _StatementScreenState extends State<StatementScreen> {
             return ListView(
               padding: const EdgeInsets.all(12),
               children: [
-                RepaintBoundary(
-                  key: _key,
-                  child: Container(
-                    color: Theme.of(context).scaffoldBackgroundColor,
-                    padding: const EdgeInsets.all(8),
+                if (widget.phone.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(widget.phone, style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
+                  ),
+                // فلتر التاريخ
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _pickRange,
+                      icon: const Icon(Icons.date_range),
+                      label: Text(
+                        range == null ? 'فلتر بالتاريخ (اختار الفترة)' : '${_dText(range.start)}  -  ${_dText(range.end)}',
+                      ),
+                    ),
+                    ActionChip(
+                      label: const Text('هذا الشهر'),
+                      onPressed: () {
+                        final n = DateTime.now();
+                        _setRange(DateTime(n.year, n.month, 1), DateTime(n.year, n.month, n.day));
+                      },
+                    ),
+                    ActionChip(
+                      label: const Text('آخر 30 يوم'),
+                      onPressed: () {
+                        final n = DateTime.now();
+                        _setRange(DateTime(n.year, n.month, n.day - 29), DateTime(n.year, n.month, n.day));
+                      },
+                    ),
+                    if (range != null)
+                      TextButton.icon(
+                        onPressed: () => setState(() => _range = null),
+                        icon: const Icon(Icons.close),
+                        label: const Text('مسح التاريخ'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(widget.store.data.settings.storeName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                        Text('كشف حساب: ${widget.title}${widget.phone.isEmpty ? '' : ' - ${widget.phone}'}'),
-                        Text('بتاريخ ${arDateTime(DateTime.now())}', style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
-                        const SizedBox(height: 8),
-                        Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(widget.balanceLabel, style: const TextStyle(fontSize: 15)),
-                                Text(
-                                  egp(data.balance),
-                                  style: TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w800,
-                                    color: data.balance > 0 ? Colors.red.shade700 : Colors.green.shade700,
-                                  ),
-                                ),
-                              ],
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(widget.balanceLabel, style: const TextStyle(fontSize: 15)),
+                            Text(
+                              egp(data.balance),
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: data.balance > 0 ? Colors.red.shade700 : Colors.green.shade700,
+                              ),
                             ),
-                          ),
+                          ],
                         ),
-                        if (rows.isEmpty) const EmptyState('لا توجد حركات'),
-                        Card(child: Column(children: rows)),
+                        if (view.filtered) ...[
+                          const Divider(height: 20),
+                          _sumLine('رصيد أول الفترة', egp(view.opening)),
+                          _sumLine('إجمالي ${widget.plusLabel}', egp(view.totalPlus)),
+                          _sumLine('إجمالي ${widget.minusLabel}', egp(view.totalMinus)),
+                          _sumLine('الرصيد في نهاية الفترة', egp(view.closing), bold: true),
+                        ],
                       ],
                     ),
                   ),
                 ),
+                if (view.rows.isEmpty) EmptyState(view.filtered ? 'لا توجد حركات في الفترة دي' : 'لا توجد حركات'),
+                Card(child: Column(children: rows)),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
@@ -192,9 +294,9 @@ class _StatementScreenState extends State<StatementScreen> {
                       label: Text(widget.payLabel),
                     ),
                     OutlinedButton.icon(
-                      onPressed: _busy ? null : _pdf,
-                      icon: const Icon(Icons.picture_as_pdf),
-                      label: const Text('PDF'),
+                      onPressed: () => showStatementPreview(context, _doc(view)),
+                      icon: const Icon(Icons.print),
+                      label: const Text('طباعة / PDF'),
                     ),
                     if (widget.reminderText != null && data.balance > 0)
                       OutlinedButton.icon(
@@ -236,6 +338,7 @@ void openCustomerStatement(BuildContext context, PosStore store, Customer c) {
               'فاتورة #${invoiceLabel(s.number)}',
               'الإجمالي ${egp(s.total)} • المدفوع ${egp(s.paid)}',
               plus: s.due,
+              saleNumber: s.number,
             ));
           }
           for (final r in d.returns.where((r) => r.customerId == c.id)) {
@@ -244,6 +347,7 @@ void openCustomerStatement(BuildContext context, PosStore store, Customer c) {
               'مرتجع من فاتورة #${invoiceLabel(r.saleNumber)}',
               'قيمة المرتجع ${egp(r.refund)}',
               minus: r.creditReduction,
+              saleNumber: r.saleNumber,
             ));
           }
           for (final p in d.payments.where((p) => p.customerId == c.id)) {
@@ -327,6 +431,9 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
           phone: s.phone,
           balanceLabel: 'المستحق للمورد (عليك)',
           payLabel: 'دفع للمورد',
+          partyLabel: 'المورد',
+          plusLabel: 'مشتريات',
+          minusLabel: 'مدفوعات',
           build: () {
             final d = store.data;
             final list = <StatementEntry>[];
