@@ -33,6 +33,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final _phone = TextEditingController(
     text: widget.store.data.settings.storePhone,
   );
+  late final _company = TextEditingController(
+    text: widget.store.data.settings.companyLine,
+  );
 
   @override
   void dispose() {
@@ -40,6 +43,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _thanks.dispose();
     _address.dispose();
     _phone.dispose();
+    _company.dispose();
     super.dispose();
   }
 
@@ -123,6 +127,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SectionTitle('بيانات المحل (تظهر في الفاتورة)'),
         field(_name, 'اسم المحل'),
         field(_thanks, 'رسالة الشكر'),
+        field(_company, 'سطر فوق اسم المحل في الفاتورة (اختياري)'),
         field(_address, 'عنوان المحل (يظهر في آخر الفاتورة والكشف)'),
         field(_phone, 'رقم التواصل (يظهر في آخر الفاتورة والكشف)'),
         Align(
@@ -138,6 +143,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 d.settings.thanksText = _thanks.text.trim();
                 d.settings.storeAddress = _address.text.trim();
                 d.settings.storePhone = _phone.text.trim();
+                d.settings.companyLine = _company.text.trim();
               });
               toast(context, 'تم الحفظ');
             },

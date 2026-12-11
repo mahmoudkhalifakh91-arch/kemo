@@ -12,6 +12,7 @@ import '../export.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'statement_page.dart';
+import 'thermal.dart';
 
 Future<void> showStatementPreview(BuildContext context, StatementDoc doc) => Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => StatementPreview(doc: doc)),
@@ -30,6 +31,32 @@ class _StatementPreviewState extends State<StatementPreview> {
   final List<GlobalKey> _pageKeys = [];
   StatementPaper _paper = StatementPaper.mm80;
   bool _busy = false;
+
+  Future<Uint8List>? _pdfFuture;
+
+  /// الـ PDF بيتجهّز من أول ما المعاينة تظهر ويتخزّن، فالطباعة والواتساب بيبقوا فوريين.
+  /// أي تغيير في المقاس أو الفترة بيلغيه ويجهّزه من جديد.
+  Future<Uint8List> _pdfBytes() {
+    final f = _pdfFuture ??= _buildPdf();
+    return f.catchError((Object e) {
+      _pdfFuture = null; // لو فشل نحاول من جديد في المرة الجاية
+      throw e;
+    });
+  }
+
+  void _prewarm() {
+    _pdfFuture = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _pdfBytes().then((_) {}, onError: (_) {});
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _prewarm();
+  }
 
   int get _pageCount => a4PageSizes(widget.doc.view.rows.length).length;
 
@@ -60,9 +87,14 @@ class _StatementPreviewState extends State<StatementPreview> {
     if (_paper == StatementPaper.mm80) {
       // صفحة واحدة بعرض 80mm وطولها على قد الكشف (رول طابعة الإيصالات).
       // 1 بكسل منطقي = 0.75 نقطة (96dpi → 72dpi)، يعني 302px = 80mm
-      final c = await _capture(_receiptKey, 3);
-      final w = c.size.width * 0.75, h = c.size.height * 0.75;
-      final img = pw.MemoryImage(c.png);
+      // 2.1 كفاية لطابعة 203dpi، والبكسلات الخام أسرع من PNG.
+      final boundary = _receiptKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final size = boundary.size;
+      final raw = await boundary.toImage(pixelRatio: 2.1);
+      final rawData = await raw.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final img = pw.RawImage(bytes: rawData!.buffer.asUint8List(), width: raw.width, height: raw.height);
+      raw.dispose();
+      final w = size.width * 0.75, h = size.height * 0.75;
       pdf.addPage(
         pw.Page(
           pageFormat: PdfPageFormat(w, h),
@@ -90,7 +122,7 @@ class _StatementPreviewState extends State<StatementPreview> {
   Future<void> _run(Future<void> Function(Uint8List bytes) action) async {
     setState(() => _busy = true);
     try {
-      await action(await _buildPdf());
+      await action(await _pdfBytes());
     } catch (e) {
       if (mounted) toast(context, 'خطأ في توليد الكشف: $e', error: true);
     } finally {
@@ -149,7 +181,10 @@ class _StatementPreviewState extends State<StatementPreview> {
                       ),
                     ],
                     selected: {_paper},
-                    onSelectionChanged: (s) => setState(() => _paper = s.first),
+                    onSelectionChanged: (s) {
+                      setState(() => _paper = s.first);
+                      _prewarm();
+                    },
                   ),
                 ),
               ],
@@ -171,7 +206,7 @@ class _StatementPreviewState extends State<StatementPreview> {
                           ),
                           child: RepaintBoundary(
                             key: _receiptKey,
-                            child: StatementReceipt(doc: widget.doc),
+                            child: ThermalBW(child: StatementReceipt(doc: widget.doc)),
                           ),
                         )
                       : StatementA4Pages(doc: widget.doc, pageKeys: _pageKeys),

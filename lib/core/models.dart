@@ -460,6 +460,9 @@ class AppSettings {
   /// عنوان المحل ورقم التواصل (بيظهروا في آخر الفاتورة والكشف لو مكتوبين).
   String storeAddress, storePhone;
 
+  /// سطر اختياري بيظهر فوق اسم المحل في الفاتورة (اسم الشركة الأم مثلاً).
+  String companyLine;
+
   /// تنبيهات المخزون: تشغيل/إيقاف، وساعة التنبيه اليومي للحد الأدنى (0-23).
   bool alertsOn;
   int alertHour;
@@ -473,6 +476,7 @@ class AppSettings {
     this.thanksText = 'شكراً لتعاملكم معنا',
     this.storeAddress = '',
     this.storePhone = '',
+    this.companyLine = '',
     this.storeLogo = '',
     this.alertsOn = true,
     this.alertHour = 8,
@@ -485,6 +489,7 @@ class AppSettings {
         'thanksText': thanksText,
         'storeAddress': storeAddress,
         'storePhone': storePhone,
+        'companyLine': companyLine,
         'storeLogo': storeLogo,
         'alertsOn': alertsOn,
         'alertHour': alertHour,
@@ -497,6 +502,7 @@ class AppSettings {
         thanksText: j['thanksText'] as String? ?? 'شكراً لتعاملكم معنا',
         storeAddress: j['storeAddress'] as String? ?? '',
         storePhone: j['storePhone'] as String? ?? '',
+        companyLine: j['companyLine'] as String? ?? '',
         storeLogo: j['storeLogo'] as String? ?? '',
         alertsOn: j['alertsOn'] as bool? ?? true,
         alertHour: ((j['alertHour'] as num?)?.toInt() ?? 8).clamp(0, 23),

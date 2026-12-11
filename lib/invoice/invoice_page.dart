@@ -6,14 +6,18 @@ import '../core/format.dart';
 import '../core/models.dart';
 import '../core/device_ids.dart';
 
-/// إيصال بعرض 80mm بنفس تصميم فاتورة كاشير السباكة (الطول حسب عدد الأصناف).
+/// إيصال بعرض 80mm — تصميم فاتورة البيع: اسم الشركة، جدول بحدود سودا،
+/// وملخص الإجماليات (الخصم / ديون سابقة / المدفوع / المتبقي على العميل).
 const double invoiceWidth = 302;
 
-String _n(double v) => v.toStringAsFixed(2).replaceAllMapped(
-      RegExp(r'(\d)(?=(\d{3})+\.)'),
-      (m) => '${m[1]},',
-    );
-String _m(double v) => '${_n(v)} ج.م';
+/// رقم بالأرقام العربية وفواصل الآلاف (٣,٤٣٠) من غير عملة، زي الفاتورة الورقية.
+String _a(double v) {
+  final whole = v == v.roundToDouble();
+  final s = whole ? v.round().toString() : v.toStringAsFixed(2);
+  final parts = s.split('.');
+  final intPart = parts[0].replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');
+  return arabicDigits(parts.length > 1 ? '$intPart.${parts[1]}' : intPart);
+}
 
 class InvoicePage extends StatelessWidget {
   const InvoicePage({
@@ -22,100 +26,82 @@ class InvoicePage extends StatelessWidget {
     required this.settings,
     required this.logo,
     this.customerPhone = '',
+    this.previousDebt = 0,
   });
 
   final Sale sale;
   final AppSettings settings;
-  final Uint8List? logo;
+  final Uint8List? logo; // مبقاش بيظهر في التصميم الجديد، سايبينه علشان باقي الكود
   final String customerPhone;
 
-  static const _ink = Color(0xFF0F172A);
-  static const _muted = Color(0xFF64748B);
-  static const _line = Color(0xFFCBD5E1);
-  static const _rowLine = Color(0xFFF1F5F9);
+  /// دين العميل قبل الفاتورة دي.
+  final double previousDebt;
 
-  Widget _kv(String k, String v, {Color? valueColor, bool bold = false}) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(k, style: const TextStyle(color: _muted)),
-            const SizedBox(width: 12),
-            Flexible(
-              child: Text(
-                v,
-                textAlign: TextAlign.left,
-                style: TextStyle(
-                  fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
-                  color: valueColor,
-                ),
-              ),
-            ),
-          ],
+  static const _ink = Colors.black;
+
+  Widget _line(String text, {double size = 11.5, bool bold = true}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 0.5),
+        child: Text(
+          text,
+          style: TextStyle(fontSize: size, fontWeight: bold ? FontWeight.w700 : FontWeight.w500),
         ),
       );
 
-  Widget _itemRow(SaleItem it) {
-    final unit = it.unitLabel.isEmpty ? 'وحدة' : it.unitLabel;
+  Widget _cell(String text, {TextAlign align = TextAlign.center, bool bold = false, double size = 10.5}) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
+        child: Text(
+          text,
+          textAlign: align,
+          style: TextStyle(fontSize: size, fontWeight: bold ? FontWeight.w700 : FontWeight.w600, height: 1.2),
+        ),
+      );
+
+  TableRow _itemRow(int i, SaleItem it) {
     final bagInfo = (it.soldAs == soldBag && it.bagWeightKg > 0) ? ' (${num2(it.bagWeightKg)} كجم)' : '';
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: _rowLine)),
+    final extras = <String>[
+      if (it.partNo.isNotEmpty) 'رقم القطعة: ${it.partNo}',
+      if (it.warrantyDays > 0) 'ضمان ${it.warrantyDays} يوم',
+      if (it.note.isNotEmpty) it.note,
+    ];
+    return TableRow(children: [
+      _cell('${i + 1}', size: 10),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Text(
+              '${it.name}$bagInfo',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, height: 1.2),
+            ),
+            for (final e in extras)
+              Text(e, textAlign: TextAlign.center, style: const TextStyle(fontSize: 8.5, height: 1.2)),
+          ],
+        ),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            flex: 6,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(it.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                Text(
-                  '${_n(it.sellPrice)} ج.م / $unit$bagInfo',
-                  style: const TextStyle(fontSize: 10.5, color: _muted),
-                ),
-                if (it.partNo.isNotEmpty)
-                  Text('رقم القطعة: ${it.partNo}', style: const TextStyle(fontSize: 10, color: _muted)),
-                if (it.warrantyDays > 0)
-                  Text('ضمان ${it.warrantyDays} يوم', style: const TextStyle(fontSize: 10, color: _muted)),
-                if (it.note.isNotEmpty)
-                  Text(it.note, style: const TextStyle(fontSize: 10, color: _muted)),
-              ],
-            ),
-          ),
-          Expanded(
-            flex: 3,
-            child: Column(
-              children: [
-                Text(num2(it.quantity), textAlign: TextAlign.center),
-                if (it.unitLabel.isNotEmpty)
-                  Text(
-                    it.unitLabel,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 10, color: _muted),
-                  ),
-              ],
-            ),
-          ),
-          Expanded(
-            flex: 3,
-            child: Text(
-              _n(it.lineTotal),
-              textAlign: TextAlign.left,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ),
-        ],
-      ),
-    );
+      _cell(num2(it.quantity)),
+      _cell(_a(it.sellPrice)),
+      _cell(_a(it.lineTotal), bold: true),
+    ]);
+  }
+
+  String get _payMethod {
+    if (!sale.isCredit) return 'نقدي';
+    return sale.paid > 0.004 ? 'نقدي + آجل' : 'آجل';
   }
 
   @override
   Widget build(BuildContext context) {
     final customer = sale.customerName.isEmpty ? 'عميل نقدي' : sale.customerName;
+    final finalTotal = sale.total + previousDebt;
+    final remaining = finalTotal - sale.paid < 0 ? 0.0 : finalTotal - sale.paid;
+    final footer = <String>[
+      if (settings.thanksText.isNotEmpty) settings.thanksText,
+      if (settings.storePhone.isNotEmpty) 'للتواصل: ${settings.storePhone}',
+      if (settings.storeAddress.isNotEmpty) 'العنوان: ${settings.storeAddress}',
+    ].join('\n');
+
     return Directionality(
       textDirection: TextDirection.rtl,
       child: MediaQuery(
@@ -123,120 +109,100 @@ class InvoicePage extends StatelessWidget {
         child: Container(
           width: invoiceWidth,
           color: Colors.white,
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
           child: DefaultTextStyle(
-            style: const TextStyle(
-              fontFamily: 'Cairo',
-              fontSize: 12,
-              color: _ink,
-              height: 1.5,
-            ),
+            style: const TextStyle(fontFamily: 'Cairo', fontSize: 11, color: _ink, height: 1.3),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // رأس الفاتورة
-                Column(
+                if (settings.companyLine.trim().isNotEmpty)
+                  Text(
+                    settings.companyLine.trim(),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, height: 1.3),
+                  ),
+                Text(
+                  settings.storeName,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, height: 1.3),
+                ),
+                const SizedBox(height: 4),
+                const _Dashed(),
+                const SizedBox(height: 4),
+                const Text(
+                  'فاتورة بيع',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 3),
+                _line('رقم الفاتورة: ${invoiceLabel(sale.number)}'),
+                _line('التاريخ: ${arDateTime(sale.date)}'),
+                _line('العميل: $customer'),
+                if (customerPhone.isNotEmpty) _line('هاتف العميل: $customerPhone', size: 11),
+                if (sale.cashier.isNotEmpty) _line('الكاشير: ${sale.cashier}', size: 11),
+                const SizedBox(height: 4),
+                // جدول الأصناف بحدود سودا
+                Table(
+                  border: TableBorder.all(color: _ink, width: 1),
+                  columnWidths: const {
+                    0: FixedColumnWidth(20),
+                    1: FlexColumnWidth(),
+                    2: FixedColumnWidth(36),
+                    3: FixedColumnWidth(44),
+                    4: FixedColumnWidth(52),
+                  },
+                  defaultVerticalAlignment: TableCellVerticalAlignment.middle,
                   children: [
-                    if (logo != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Image.memory(logo!, height: 48),
-                      ),
-                    Text(
-                      settings.storeName,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                    ),
-                    const Text(
-                      'فاتورة مبيعات',
-                      style: TextStyle(fontSize: 12, color: _muted),
-                    ),
+                    TableRow(children: [
+                      _cell('#', bold: true, size: 10),
+                      _cell('المنتج', bold: true),
+                      _cell('الكمية', bold: true, size: 9.5),
+                      _cell('السعر', bold: true),
+                      _cell('الإجمالي', bold: true),
+                    ]),
+                    for (var i = 0; i < sale.items.length; i++) _itemRow(i, sale.items[i]),
+                    // صف الإجمالي: مجموع الكميات ومجموع المبالغ
+                    TableRow(children: [
+                      _cell(''),
+                      _cell('الإجمالي', bold: true),
+                      _cell(num2(sale.items.fold<double>(0, (a, it) => a + it.quantity)), bold: true),
+                      _cell(''),
+                      _cell(_a(sale.items.fold<double>(0, (a, it) => a + it.lineTotal)), bold: true),
+                    ]),
                   ],
                 ),
-                const SizedBox(height: 12),
-                const _Dashed(),
-                const SizedBox(height: 8),
-                _kv('رقم الفاتورة:', invoiceLabel(sale.number), bold: true),
-                _kv('التاريخ:', arDateTime(sale.date)),
-                _kv('العميل:', customer, bold: true),
-                if (customerPhone.isNotEmpty) _kv('هاتف العميل:', customerPhone),
-                if (sale.cashier.isNotEmpty) _kv('الكاشير:', sale.cashier),
-                const SizedBox(height: 8),
-                const _Dashed(),
-                const SizedBox(height: 12),
-                // الأصناف
+                const SizedBox(height: 4),
+                _line('عدد الأصناف: ${sale.items.length}'),
+                _line('طريقة الدفع: $_payMethod'),
+                const SizedBox(height: 5),
+                // ملخص الإجماليات
                 Container(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  decoration: const BoxDecoration(
-                    border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: _ink, width: 0.8),
+                    borderRadius: BorderRadius.circular(6),
                   ),
-                  child: const Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        flex: 6,
-                        child: Text('الصنف', style: TextStyle(color: _muted, fontWeight: FontWeight.w500)),
-                      ),
-                      Expanded(
-                        flex: 3,
-                        child: Text(
-                          'الكمية',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: _muted, fontWeight: FontWeight.w500),
-                        ),
-                      ),
-                      Expanded(
-                        flex: 3,
-                        child: Text(
-                          'الإجمالي',
-                          textAlign: TextAlign.left,
-                          style: TextStyle(color: _muted, fontWeight: FontWeight.w500),
-                        ),
-                      ),
+                      _line('الخصم: ${_a(sale.discount)}'),
+                      _line('إجمالي المنتجات: ${_a(sale.total)}'),
+                      _line('ديون سابقة: ${_a(previousDebt)}'),
+                      _line('الإجمالي النهائي: ${_a(finalTotal)}'),
+                      _line('المدفوع: ${_a(sale.paid)}'),
+                      _line('المتبقي على العميل: ${_a(remaining)}'),
                     ],
                   ),
                 ),
-                for (final it in sale.items) _itemRow(it),
-                const SizedBox(height: 12),
-                const _Dashed(),
-                const SizedBox(height: 8),
-                // الإجماليات
-                _kv('المجموع الفرعي:', _m(sale.subtotal)),
-                if (sale.discount > 0)
-                  _kv('الخصم:', '- ${_m(sale.discount)}', valueColor: const Color(0xFFDC2626)),
-                Container(
-                  margin: const EdgeInsets.only(top: 6),
-                  padding: const EdgeInsets.only(top: 8),
-                  decoration: const BoxDecoration(
-                    border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'الصافي المطلوب:',
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                      ),
-                      Text(
-                        _m(sale.total),
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                      ),
-                    ],
-                  ),
-                ),
-                if (sale.isCredit) ...[
+                if (footer.isNotEmpty) ...[
                   const SizedBox(height: 6),
-                  _kv('المدفوع:', _m(sale.paid)),
-                  _kv('المتبقي (آجل):', _m(sale.due), bold: true, valueColor: const Color(0xFFDC2626)),
+                  Text(
+                    footer,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, height: 1.4),
+                  ),
                 ],
-                const SizedBox(height: 16),
-                const _Dashed(),
-                const SizedBox(height: 12),
-                Text(
-                  '${settings.thanksText}\nنرحب بكم دائماً في ${settings.storeName}${settings.storeAddress.isEmpty ? '' : '\n${settings.storeAddress}'}${settings.storePhone.isEmpty ? '' : '\nللتواصل: ${settings.storePhone}'}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 11, color: _muted, height: 1.7),
-                ),
               ],
             ),
           ),
@@ -246,19 +212,18 @@ class InvoicePage extends StatelessWidget {
   }
 }
 
-/// خط متقطع زي حدود الإيصال في كاشير السباكة.
+/// خط منقّط تحت اسم الشركة.
 class _Dashed extends StatelessWidget {
   const _Dashed();
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
         builder: (context, c) {
-          final count = (c.maxWidth / 6).floor();
+          final count = (c.maxWidth / 4).floor();
           return Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              for (var i = 0; i < count; i++)
-                Container(width: 3, height: 1, color: const Color(0xFFCBD5E1)),
+              for (var i = 0; i < count; i++) Container(width: 1.5, height: 1.5, color: Colors.black),
             ],
           );
         },

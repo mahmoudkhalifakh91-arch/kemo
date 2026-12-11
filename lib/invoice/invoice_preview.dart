@@ -17,6 +17,7 @@ import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'invoice_page.dart';
+import 'thermal.dart';
 import '../core/device_ids.dart';
 
 Future<void> showInvoice(BuildContext context, PosStore store, Sale sale) => Navigator.of(context).push(
@@ -38,6 +39,47 @@ class _InvoicePreviewState extends State<InvoicePreview> {
   late final Uint8List? _logo =
       widget.store.data.settings.storeLogo.isEmpty ? null : base64Decode(widget.store.data.settings.storeLogo);
   bool _busy = false;
+  Future<Uint8List>? _pdf; // الـ PDF بيتعمل مرة واحدة ويتستخدم للطباعة والواتساب والحفظ
+
+  @override
+  void initState() {
+    super.initState();
+    // نجهّز الـ PDF من أول ما المعاينة تظهر، علشان لما تدوس طباعة يبقى جاهز.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _pdfBytes().then((_) {}, onError: (_) {});
+    });
+  }
+
+  Future<Uint8List> _pdfBytes() {
+    final f = _pdf ??= _buildPdf();
+    return f.catchError((Object e) {
+      _pdf = null; // لو فشل نحاول من جديد في المرة الجاية
+      throw e;
+    });
+  }
+
+  /// دين العميل قبل الفاتورة دي (فواتير آجلة - مرتجعات - دفعات قبل تاريخها + الرصيد المرحّل).
+  double get _previousDebt {
+    final id = widget.sale.customerId;
+    if (id == null) return 0;
+    final d = widget.store.data;
+    final at = widget.sale.date;
+    var debt = 0.0;
+    for (final c in d.customers) {
+      if (c.id == id) debt += c.openingBalance;
+    }
+    for (final s in d.sales) {
+      if (s.customerId == id && s.number != widget.sale.number && s.date.isBefore(at)) debt += s.due;
+    }
+    for (final r in d.returns) {
+      if (r.customerId == id && r.date.isBefore(at)) debt -= r.creditReduction;
+    }
+    for (final p in d.payments) {
+      if (p.customerId == id && p.date.isBefore(at)) debt -= p.amount;
+    }
+    return debt < 0 ? 0 : double.parse(debt.toStringAsFixed(2));
+  }
 
   String get _fileName => 'فاتورة-${invoiceLabel(widget.sale.number)}.pdf';
 
@@ -54,15 +96,19 @@ class _InvoicePreviewState extends State<InvoicePreview> {
   /// بنحوّل الفاتورة لصورة علشان العربي يطلع مظبوط 100% في الـ PDF.
   /// الصفحة بعرض 80mm وطولها على قد الفاتورة (رول طابعة الإيصالات).
   Future<Uint8List> _buildPdf() async {
-    final logo = _logo;
-    if (logo != null) await precacheImage(MemoryImage(logo), context);
     await WidgetsBinding.instance.endOfFrame;
     final boundary = _key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final logical = boundary.size;
-    final image = await boundary.toImage(pixelRatio: 3);
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    // 80mm على طابعة 203dpi = حوالي 640 نقطة، يعني 2.1 كفاية (3 كانت بتبطّئ من غير فايدة).
+    final image = await boundary.toImage(pixelRatio: 2.1);
+    // بنبعت البكسلات الخام للـ PDF بدل PNG: بيوفّر ضغط وفك ضغط الصورة.
+    final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    final picture = pw.RawImage(
+      bytes: data!.buffer.asUint8List(),
+      width: image.width,
+      height: image.height,
+    );
     image.dispose();
-    final picture = pw.MemoryImage(data!.buffer.asUint8List());
     // 1 بكسل منطقي = 0.75 نقطة (96dpi → 72dpi)، يعني 302px = 80mm
     final w = logical.width * 0.75, h = logical.height * 0.75;
     final doc = pw.Document();
@@ -79,7 +125,7 @@ class _InvoicePreviewState extends State<InvoicePreview> {
   Future<void> _run(Future<void> Function(Uint8List bytes) action) async {
     setState(() => _busy = true);
     try {
-      await action(await _buildPdf());
+      await action(await _pdfBytes());
     } catch (e) {
       if (mounted) toast(context, 'خطأ في توليد الفاتورة: $e', error: true);
     } finally {
@@ -163,12 +209,13 @@ class _InvoicePreviewState extends State<InvoicePreview> {
               ),
               child: RepaintBoundary(
                 key: _key,
-                child: InvoicePage(
+                child: ThermalBW(child: InvoicePage(
                   sale: widget.sale,
                   settings: widget.store.data.settings,
                   logo: _logo,
                   customerPhone: _customerPhone,
-                ),
+                  previousDebt: _previousDebt,
+                )),
               ),
             ),
           ),

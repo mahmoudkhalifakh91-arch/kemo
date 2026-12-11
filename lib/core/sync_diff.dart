@@ -178,6 +178,7 @@ Map<String, dynamic> syncSettingsJson(AppSettings s) => {
       'thanksText': s.thanksText,
       'storeAddress': s.storeAddress,
       'storePhone': s.storePhone,
+      'companyLine': s.companyLine,
       'storeLogo': s.storeLogo,
       'alertsOn': s.alertsOn,
       'alertHour': s.alertHour,
@@ -190,6 +191,7 @@ void applySyncSettings(AppSettings s, Map<String, dynamic> j) {
   s.thanksText = j['thanksText'] as String? ?? s.thanksText;
   s.storeAddress = j['storeAddress'] as String? ?? s.storeAddress;
   s.storePhone = j['storePhone'] as String? ?? s.storePhone;
+  s.companyLine = j['companyLine'] as String? ?? s.companyLine;
   s.storeLogo = j['storeLogo'] as String? ?? s.storeLogo;
   s.alertsOn = j['alertsOn'] as bool? ?? s.alertsOn;
   s.alertHour = ((j['alertHour'] as num?)?.toInt() ?? s.alertHour).clamp(0, 23);
