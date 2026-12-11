@@ -12,6 +12,7 @@ import 'package:printing/printing.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';
+import '../core/pos_data.dart' show PosException;
 import '../export.dart';
 import '../store.dart';
 import '../theme.dart';
@@ -20,16 +21,22 @@ import 'invoice_page.dart';
 import 'thermal.dart';
 import '../core/device_ids.dart';
 
-Future<void> showInvoice(BuildContext context, PosStore store, Sale sale) => Navigator.of(context).push(
+/// معاينة فاتورة. لو [commit] اتبعتت تبقى الفاتورة لسه معاينة (مش متسجّلة)،
+/// والبيع بيتم فعلاً لما المستخدم يختار طباعة أو حفظ أو مشاركة، وهنا بنستدعي [commit].
+Future<void> showInvoice(BuildContext context, PosStore store, Sale sale, {Sale Function()? commit}) =>
+    Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => InvoicePreview(store: store, sale: sale),
+        builder: (_) => InvoicePreview(store: store, sale: sale, commit: commit),
       ),
     );
 
 class InvoicePreview extends StatefulWidget {
-  const InvoicePreview({super.key, required this.store, required this.sale});
+  const InvoicePreview({super.key, required this.store, required this.sale, this.commit});
   final PosStore store;
   final Sale sale;
+
+  /// بيسجّل البيع فعلاً ويرجّع الفاتورة المتسجّلة. null = فاتورة متسجّلة أصلاً.
+  final Sale Function()? commit;
   @override
   State<InvoicePreview> createState() => _InvoicePreviewState();
 }
@@ -39,6 +46,8 @@ class _InvoicePreviewState extends State<InvoicePreview> {
   late final Uint8List? _logo =
       widget.store.data.settings.storeLogo.isEmpty ? null : base64Decode(widget.store.data.settings.storeLogo);
   bool _busy = false;
+  late Sale _sale = widget.sale;
+  late bool _committed = widget.commit == null;
   Future<Uint8List>? _pdf; // الـ PDF بيتعمل مرة واحدة ويتستخدم للطباعة والواتساب والحفظ
 
   @override
@@ -61,16 +70,16 @@ class _InvoicePreviewState extends State<InvoicePreview> {
 
   /// دين العميل قبل الفاتورة دي (فواتير آجلة - مرتجعات - دفعات قبل تاريخها + الرصيد المرحّل).
   double get _previousDebt {
-    final id = widget.sale.customerId;
+    final id = _sale.customerId;
     if (id == null) return 0;
     final d = widget.store.data;
-    final at = widget.sale.date;
+    final at = _sale.date;
     var debt = 0.0;
     for (final c in d.customers) {
       if (c.id == id) debt += c.openingBalance;
     }
     for (final s in d.sales) {
-      if (s.customerId == id && s.number != widget.sale.number && s.date.isBefore(at)) debt += s.due;
+      if (s.customerId == id && s.number != _sale.number && s.date.isBefore(at)) debt += s.due;
     }
     for (final r in d.returns) {
       if (r.customerId == id && r.date.isBefore(at)) debt -= r.creditReduction;
@@ -81,11 +90,11 @@ class _InvoicePreviewState extends State<InvoicePreview> {
     return debt < 0 ? 0 : double.parse(debt.toStringAsFixed(2));
   }
 
-  String get _fileName => 'فاتورة-${invoiceLabel(widget.sale.number)}.pdf';
+  String get _fileName => 'فاتورة-${invoiceLabel(_sale.number)}.pdf';
 
   String get _customerPhone {
-    if (widget.sale.customerPhone.isNotEmpty) return widget.sale.customerPhone;
-    final id = widget.sale.customerId;
+    if (_sale.customerPhone.isNotEmpty) return _sale.customerPhone;
+    final id = _sale.customerId;
     if (id == null) return '';
     for (final c in widget.store.data.customers) {
       if (c.id == id) return c.phone;
@@ -122,9 +131,39 @@ class _InvoicePreviewState extends State<InvoicePreview> {
     return doc.save();
   }
 
+  /// أول اختيار (طباعة / حفظ / مشاركة) هو اللي بيتم به البيع فعلاً.
+  Future<bool> _ensureCommitted() async {
+    final c = widget.commit;
+    if (_committed || c == null) return true;
+    try {
+      final saved = c();
+      _committed = true;
+      if (saved.number != _sale.number) {
+        _sale = saved; // لو الرقم اتغيّر نعيد تجهيز الـ PDF بالفاتورة الفعلية
+        _pdf = null;
+      }
+      if (mounted) setState(() {});
+      return true;
+    } catch (e) {
+      if (mounted) toast(context, e is PosException ? e.message : '$e', error: true);
+      return false;
+    }
+  }
+
+  /// حفظ البيع من غير طباعة.
+  Future<void> _saveOnly() async {
+    setState(() => _busy = true);
+    try {
+      if (await _ensureCommitted() && mounted) Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _run(Future<void> Function(Uint8List bytes) action) async {
     setState(() => _busy = true);
     try {
+      if (!await _ensureCommitted()) return;
       await action(await _pdfBytes());
     } catch (e) {
       if (mounted) toast(context, 'خطأ في توليد الفاتورة: $e', error: true);
@@ -134,7 +173,7 @@ class _InvoicePreviewState extends State<InvoicePreview> {
   }
 
   String get _message {
-    final s = widget.sale;
+    final s = _sale;
     final st = widget.store.data.settings;
     final b = StringBuffer()
       ..writeln(st.storeName)
@@ -185,17 +224,30 @@ class _InvoicePreviewState extends State<InvoicePreview> {
       appBar: AppBar(
         title: Row(
           children: [
-            const Icon(Icons.check_circle_outline, size: 18, color: Brand.gold300),
+            Icon(_committed ? Icons.check_circle_outline : Icons.visibility_outlined, size: 18, color: Brand.gold300),
             const SizedBox(width: 8),
             Text(
-              'معاينة الفاتورة — ${invoiceLabel(widget.sale.number)}',
+              _committed ? 'معاينة الفاتورة — ${invoiceLabel(_sale.number)}' : 'معاينة قبل البيع — ${invoiceLabel(_sale.number)}',
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
             ),
           ],
         ),
       ),
       backgroundColor: dark ? Brand.darkBg : Brand.slate100,
-      body: SingleChildScrollView(
+      body: Column(
+        children: [
+          if (!_committed)
+            Container(
+              width: double.infinity,
+              color: const Color(0xFFFEF3C7),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              child: const Text(
+                'معاينة فقط: عملية البيع لم تتم بعد. راجع بيانات الفاتورة، وبعدها اختر طريقة الإتمام (طباعة، أو حفظ بدون طباعة، أو واتساب / PDF). للتعديل ارجع للخلف.',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF78350F)),
+              ),
+            ),
+          Expanded(
+            child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Center(
           child: FittedBox(
@@ -210,7 +262,7 @@ class _InvoicePreviewState extends State<InvoicePreview> {
               child: RepaintBoundary(
                 key: _key,
                 child: ThermalBW(child: InvoicePage(
-                  sale: widget.sale,
+                  sale: _sale,
                   settings: widget.store.data.settings,
                   logo: _logo,
                   customerPhone: _customerPhone,
@@ -221,6 +273,9 @@ class _InvoicePreviewState extends State<InvoicePreview> {
           ),
         ),
       ),
+          ),
+        ],
+      ),
       bottomNavigationBar: SafeArea(
         child: Container(
           decoration: BoxDecoration(
@@ -228,13 +283,28 @@ class _InvoicePreviewState extends State<InvoicePreview> {
             border: Border(top: BorderSide(color: cardBorder(context))),
           ),
           padding: const EdgeInsets.all(10),
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!_committed) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                    onPressed: _busy ? null : _saveOnly,
+                    icon: const Icon(Icons.save_outlined, size: 18),
+                    label: const Text('حفظ بدون طباعة (إتمام البيع)'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              Row(
             children: [
               Expanded(
                 flex: 2,
                 child: OutlinedButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('إغلاق'),
+                  onPressed: _busy ? null : () => Navigator.of(context).pop(),
+                  child: FittedBox(fit: BoxFit.scaleDown, child: Text(_committed ? 'إغلاق' : 'رجوع للتعديل')),
                 ),
               ),
               const SizedBox(width: 8),
@@ -264,6 +334,8 @@ class _InvoicePreviewState extends State<InvoicePreview> {
                   label: const FittedBox(fit: BoxFit.scaleDown, child: Text('طباعة الفاتورة')),
                 ),
               ),
+            ],
+          ),
             ],
           ),
         ),

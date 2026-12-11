@@ -5,6 +5,7 @@ import '../core/models.dart';
 import '../platform_stub.dart' if (dart.library.js_interop) '../platform_web.dart' as platform;
 import '../invoice/invoice_preview.dart';
 import '../product_image.dart';
+import '../core/pos_data.dart' show PosException;
 import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -51,10 +52,12 @@ class _SalesScreenState extends State<SalesScreen> {
     _focus.requestFocus();
   }
 
-  Future<void> _checkout(double discount, int? customerId, String name, String phone, double? paid) async {
-    final Sale sale;
+  /// بيعرض معاينة الفاتورة الأول، والبيع بيتسجّل لما يختار طباعة أو حفظ جوه المعاينة.
+  /// بيرجّع true لو البيع تم فعلاً (علشان السلة تفضى والحقول تتمسح).
+  Future<bool> _checkout(double discount, int? customerId, String name, String phone, double? paid) async {
+    final Sale draft;
     try {
-      sale = widget.store.checkout(
+      draft = widget.store.draftCheckout(
         discount: discount,
         customerId: customerId,
         customerName: name,
@@ -62,11 +65,29 @@ class _SalesScreenState extends State<SalesScreen> {
         paid: paid,
       );
     } catch (e) {
-      toast(context, '$e', error: true);
-      return;
+      toast(context, e is PosException ? e.message : '$e', error: true);
+      return false;
     }
-    toast(context, 'اكتملت عملية البيع');
-    await showInvoice(context, widget.store, sale);
+    var committed = false;
+    await showInvoice(
+      context,
+      widget.store,
+      draft,
+      commit: () {
+        final saved = widget.store.checkout(
+          discount: discount,
+          customerId: customerId,
+          customerName: name,
+          customerPhone: phone,
+          paid: paid,
+          now: draft.date,
+        );
+        committed = true;
+        if (mounted) toast(context, 'اكتملت عملية البيع');
+        return saved;
+      },
+    );
+    return committed;
   }
 
   Widget _pill(String label, bool selected, VoidCallback onTap) {
@@ -380,9 +401,10 @@ class _SalesScreenState extends State<SalesScreen> {
                           listenable: store,
                           builder: (_, __) => CartPanel(
                             store: store,
-                            onCheckout: (d, c, n, p, pd) {
-                              Navigator.pop(sheet);
-                              _checkout(d, c, n, p, pd);
+                            onCheckout: (d, c, n, p, pd) async {
+                              final ok = await _checkout(d, c, n, p, pd);
+                              if (ok && sheet.mounted) Navigator.pop(sheet);
+                              return ok;
                             },
                           ),
                         ),
@@ -427,7 +449,7 @@ class _QtyBtn extends StatelessWidget {
 class CartPanel extends StatefulWidget {
   const CartPanel({super.key, required this.store, required this.onCheckout});
   final PosStore store;
-  final void Function(double discount, int? customerId, String name, String phone, double? paid) onCheckout;
+  final Future<bool> Function(double discount, int? customerId, String name, String phone, double? paid) onCheckout;
   @override
   State<CartPanel> createState() => _CartPanelState();
 }
@@ -722,7 +744,7 @@ class _CartPanelState extends State<CartPanel> {
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
             icon: const Icon(Icons.check_circle, color: Brand.gold300),
             onPressed: valid
-                ? () {
+                ? () async {
                     final d = discount;
                     final n = _name.text.trim(), ph = _phone.text.trim();
                     final paidV = parseNum(_paid.text);
@@ -731,11 +753,14 @@ class _CartPanelState extends State<CartPanel> {
                       toast(context, 'ادخل اسم العميل أو رقم هاتفه للبيع بالأجل', error: true);
                       return;
                     }
-                    _discount.clear();
-                    _paid.clear();
-                    _name.clear();
-                    _phone.clear();
-                    widget.onCheckout(d, null, n, ph, paidV);
+                    // الحقول بتتمسح بس لو البيع تم فعلاً، علشان لو رجع من المعاينة يعدّل.
+                    final ok = await widget.onCheckout(d, null, n, ph, paidV);
+                    if (ok && mounted) {
+                      _discount.clear();
+                      _paid.clear();
+                      _name.clear();
+                      _phone.clear();
+                    }
                   }
                 : null,
             label: const Text(

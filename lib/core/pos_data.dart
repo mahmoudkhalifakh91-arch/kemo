@@ -272,6 +272,9 @@ class PosData {
     double? paid,
     String cashier = '',
     DateTime? now,
+
+    /// معاينة فقط: نفس التحقق ونفس شكل الفاتورة، من غير ما يتسجّل أي حاجة أو يتغيّر المخزون أو العملاء.
+    bool dryRun = false,
   }) {
     if (cart.isEmpty) throw PosException('السلة فارغة');
     final items = <SaleItem>[];
@@ -316,7 +319,7 @@ class PosData {
     if (found == null && (name.isNotEmpty || phone.isNotEmpty)) {
       if (phone.isNotEmpty) found = customers.where((c) => c.phone == phone).firstOrNull;
       found ??= name.isEmpty ? null : customers.where((c) => c.name == name && (phone.isEmpty || c.phone.isEmpty)).firstOrNull;
-      if (found == null) {
+      if (found == null && !dryRun) {
         found = Customer(id: newId(), name: name.isEmpty ? phone : name, phone: phone);
         customers.insert(0, found);
       }
@@ -327,7 +330,7 @@ class PosData {
       if (phone.isEmpty) phone = found.phone;
     }
     final sale = Sale(
-      number: nextInvoice++,
+      number: dryRun ? nextInvoice : nextInvoice++,
       date: now ?? DateTime.now(),
       items: items,
       discount: money(discount),
@@ -337,6 +340,7 @@ class PosData {
       paidAmount: isCredit ? money(paid!) : null,
       cashier: cashier,
     );
+    if (dryRun) return sale;
     for (final it in items) {
       _adjustStock(it.productId, -it.stockUse);
     }
