@@ -248,13 +248,30 @@ class PosStore extends ChangeNotifier implements SyncHost {
   /// عدد بنود السلة.
   int get cartCount => cart.length;
 
+  /// معاينة الفاتورة قبل الحفظ: ما بتغيّر مخزون ولا بتمسح السلة.
+  Sale previewCheckout({
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+  }) =>
+      data.previewSale(
+        cart,
+        discount: discount,
+        customerId: customerId,
+        customerName: customerName,
+        customerPhone: customerPhone,
+        paid: paid,
+        cashier: user?.username ?? '',
+      );
+
   Sale checkout({
     double discount = 0,
     int? customerId,
     String customerName = '',
     String customerPhone = '',
     double? paid,
-    DateTime? now,
   }) {
     final sale = mutate(
       (d) => d.completeSale(
@@ -265,33 +282,12 @@ class PosStore extends ChangeNotifier implements SyncHost {
         customerPhone: customerPhone,
         paid: paid,
         cashier: user?.username ?? '',
-        now: now,
       ),
     );
     cart.clear();
     notifyListeners();
     return sale;
   }
-
-  /// فاتورة للمعاينة قبل البيع: بنفس تحققات البيع الحقيقي لكن من غير ما تتسجّل أو يتخصم مخزون.
-  /// البيع الفعلي بيتم بعدها بـ [checkout] لما العميل يختار طباعة أو حفظ.
-  Sale draftCheckout({
-    double discount = 0,
-    int? customerId,
-    String customerName = '',
-    String customerPhone = '',
-    double? paid,
-  }) =>
-      data.completeSale(
-        List.of(cart),
-        discount: discount,
-        customerId: customerId,
-        customerName: customerName,
-        customerPhone: customerPhone,
-        paid: paid,
-        cashier: user?.username ?? '',
-        dryRun: true,
-      );
 
   // ---------- المستخدمين ----------
   static String _hash(String password, String salt) {

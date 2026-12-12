@@ -39,20 +39,20 @@ class InvoicePage extends StatelessWidget {
 
   static const _ink = Colors.black;
 
-  Widget _line(String text, {double size = 11.5, bool bold = true}) => Padding(
+  Widget _line(String text, {double size = 12, bool bold = true}) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 0.5),
         child: Text(
           text,
-          style: TextStyle(fontSize: size, fontWeight: bold ? FontWeight.w700 : FontWeight.w500),
+          style: TextStyle(fontSize: size, fontWeight: bold ? FontWeight.w800 : FontWeight.w700),
         ),
       );
 
-  Widget _cell(String text, {TextAlign align = TextAlign.center, bool bold = false, double size = 10.5}) => Padding(
+  Widget _cell(String text, {TextAlign align = TextAlign.center, bool bold = false, double size = 11}) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
         child: Text(
           text,
           textAlign: align,
-          style: TextStyle(fontSize: size, fontWeight: bold ? FontWeight.w700 : FontWeight.w600, height: 1.2),
+          style: TextStyle(fontSize: size, fontWeight: bold ? FontWeight.w800 : FontWeight.w700, height: 1.2),
         ),
       );
 
@@ -73,10 +73,10 @@ class InvoicePage extends StatelessWidget {
             Text(
               '${it.name}$bagInfo',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, height: 1.2),
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, height: 1.2),
             ),
             for (final e in extras)
-              Text(e, textAlign: TextAlign.center, style: const TextStyle(fontSize: 8.5, height: 1.2)),
+              Text(e, textAlign: TextAlign.center, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, height: 1.2)),
           ],
         ),
       ),
@@ -144,7 +144,7 @@ class InvoicePage extends StatelessWidget {
                 const SizedBox(height: 4),
                 // جدول الأصناف بحدود سودا
                 Table(
-                  border: TableBorder.all(color: _ink, width: 1),
+                  border: TableBorder.all(color: _ink, width: 1.5),
                   columnWidths: const {
                     0: FixedColumnWidth(20),
                     1: FlexColumnWidth(),
@@ -173,14 +173,13 @@ class InvoicePage extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 4),
-                _line('عدد الأصناف: ${sale.items.length}'),
                 _line('طريقة الدفع: $_payMethod'),
                 const SizedBox(height: 5),
                 // ملخص الإجماليات
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    border: Border.all(color: _ink, width: 0.8),
+                    border: Border.all(color: _ink, width: 1.4),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Column(
@@ -200,7 +199,7 @@ class InvoicePage extends StatelessWidget {
                   Text(
                     footer,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, height: 1.4),
+                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, height: 1.4),
                   ),
                 ],
               ],
@@ -219,11 +218,11 @@ class _Dashed extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
         builder: (context, c) {
-          final count = (c.maxWidth / 4).floor();
+          final count = (c.maxWidth / 5).floor();
           return Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              for (var i = 0; i < count; i++) Container(width: 1.5, height: 1.5, color: Colors.black),
+              for (var i = 0; i < count; i++) Container(width: 2, height: 2, color: Colors.black),
             ],
           );
         },

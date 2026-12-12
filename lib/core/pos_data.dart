@@ -263,20 +263,8 @@ class PosData {
   }
 
   // ---------- البيع ----------
-  Sale completeSale(
-    List<CartLine> cart, {
-    double discount = 0,
-    int? customerId,
-    String customerName = '',
-    String customerPhone = '',
-    double? paid,
-    String cashier = '',
-    DateTime? now,
-
-    /// معاينة فقط: نفس التحقق ونفس شكل الفاتورة، من غير ما يتسجّل أي حاجة أو يتغيّر المخزون أو العملاء.
-    bool dryRun = false,
-  }) {
-    if (cart.isEmpty) throw PosException('السلة فارغة');
+  /// بنود الفاتورة من السلة (بيتأكد من الكميات والمخزون) من غير ما يغيّر أي حاجة.
+  List<SaleItem> _saleItems(List<CartLine> cart) {
     final items = <SaleItem>[];
     final used = <int, double>{};
     for (final l in cart) {
@@ -302,6 +290,60 @@ class PosData {
         ),
       );
     }
+    return items;
+  }
+
+  /// فاتورة مؤقتة للمعاينة قبل الحفظ: نفس شروط البيع بالظبط، لكن مفيش حاجة بتتغيّر
+  /// (المخزون، رقم الفاتورة، العملاء، السجل).
+  Sale previewSale(
+    List<CartLine> cart, {
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+    String cashier = '',
+  }) {
+    if (cart.isEmpty) throw PosException('السلة فارغة');
+    final items = _saleItems(cart);
+    _checkDiscount(discount, items);
+    Customer? found;
+    for (final c in customers) {
+      if (c.id == customerId) found = c;
+    }
+    final name = customerName.trim();
+    final phone = customerPhone.trim();
+    final net = money(items.fold<double>(0, (a, i) => a + i.lineTotal) - discount);
+    final isCredit = paid != null && paid < net - 0.004;
+    if (isCredit && found == null && name.isEmpty && phone.isEmpty) {
+      throw PosException('ادخل اسم العميل أو رقم هاتفه للبيع بالأجل');
+    }
+    if (paid != null && (!paid.isFinite || paid < 0)) throw PosException('المبلغ المدفوع غير صحيح');
+    return Sale(
+      number: nextInvoice,
+      date: DateTime.now(),
+      items: items,
+      discount: money(discount),
+      customerId: found?.id,
+      customerName: found?.name ?? name,
+      customerPhone: found?.phone ?? phone,
+      paidAmount: isCredit ? money(paid!) : null,
+      cashier: cashier,
+    );
+  }
+
+  Sale completeSale(
+    List<CartLine> cart, {
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+    String cashier = '',
+    DateTime? now,
+  }) {
+    if (cart.isEmpty) throw PosException('السلة فارغة');
+    final items = _saleItems(cart);
     _checkDiscount(discount, items);
     var name = customerName.trim();
     var phone = customerPhone.trim();
@@ -319,7 +361,7 @@ class PosData {
     if (found == null && (name.isNotEmpty || phone.isNotEmpty)) {
       if (phone.isNotEmpty) found = customers.where((c) => c.phone == phone).firstOrNull;
       found ??= name.isEmpty ? null : customers.where((c) => c.name == name && (phone.isEmpty || c.phone.isEmpty)).firstOrNull;
-      if (found == null && !dryRun) {
+      if (found == null) {
         found = Customer(id: newId(), name: name.isEmpty ? phone : name, phone: phone);
         customers.insert(0, found);
       }
@@ -330,7 +372,7 @@ class PosData {
       if (phone.isEmpty) phone = found.phone;
     }
     final sale = Sale(
-      number: dryRun ? nextInvoice : nextInvoice++,
+      number: nextInvoice++,
       date: now ?? DateTime.now(),
       items: items,
       discount: money(discount),
@@ -340,7 +382,6 @@ class PosData {
       paidAmount: isCredit ? money(paid!) : null,
       cashier: cashier,
     );
-    if (dryRun) return sale;
     for (final it in items) {
       _adjustStock(it.productId, -it.stockUse);
     }
@@ -410,16 +451,43 @@ class PosData {
     addLog(open ? 'فتح تعديل فاتورة' : 'قفل تعديل فاتورة', 'فاتورة $number');
   }
 
+  /// حذف فاتورة. لو عليها مرتجعات بتتحذف معاها في نفس العملية:
+  /// - المخزون: بيرجع للمخزن اللي لسه مع العميل بس (المباع - المرتجع)، لأن المرتجع كان رجّع جزء قبل كده.
+  /// - الفلوس: الفاتورة ومرتجعاتها بيتشالوا مع بعض، فدين العميل بيتحسب صح (دين الفاتورة - اللي نزل منه بالمرتجع).
   void deleteSale(int number) {
     final i = sales.indexWhere((s) => s.number == number);
     if (i < 0) return;
-    if (returns.any((r) => r.saleNumber == number)) throw PosException('الفاتورة عليها مرتجعات، لا يمكن حذفها');
     final gone = sales[i];
+    final related = returns.where((r) => r.saleNumber == number).toList();
+
+    // صافي اللي يرجع للمخزن لكل منتج = المباع - المرتجع (بيتحسب كله قبل ما نغيّر أي حاجة)
+    final back = <int, double>{};
     for (final it in gone.items) {
-      _adjustStock(it.productId, it.stockUse);
+      back[it.productId] = (back[it.productId] ?? 0) + it.stockUse;
     }
+    for (final r in related) {
+      for (final it in r.items) {
+        back[it.productId] = (back[it.productId] ?? 0) - it.stockUse;
+      }
+    }
+    for (final e in back.entries) {
+      if (e.value < -0.0001) throw PosException('بيانات المرتجعات غير متطابقة مع الفاتورة، لا يمكن الحذف');
+    }
+    back.forEach((id, qty) {
+      if (qty > 0.0001) _adjustStock(id, qty);
+    });
+
+    final refunded = money(related.fold<double>(0, (a, r) => a + r.refund));
+    final cashBack = money(related.fold<double>(0, (a, r) => a + r.cashRefund));
+    returns.removeWhere((r) => r.saleNumber == number);
     sales.removeAt(i);
-    addLog('حذف فاتورة', 'فاتورة ${gone.number} بقيمة ${gone.total} - ${gone.customerName.isEmpty ? 'عميل نقدي' : gone.customerName}');
+    final who = gone.customerName.isEmpty ? 'عميل نقدي' : gone.customerName;
+    addLog(
+      related.isEmpty ? 'حذف فاتورة' : 'حذف فاتورة مع مرتجعاتها',
+      related.isEmpty
+          ? 'فاتورة ${gone.number} بقيمة ${gone.total} - $who'
+          : 'فاتورة ${gone.number} بقيمة ${gone.total} - $who | مرتجعات اتحذفت معاها: ${related.length} بقيمة $refunded (رد نقدي $cashBack)',
+    );
   }
 
   // ---------- المشتريات ----------
@@ -806,13 +874,32 @@ class PosData {
   double get totalBulkKg => money(products.where((p) => p.isBulk || p.isKilo).fold<double>(0, (a, p) => a + p.stock));
   double get stockValue => money(products.fold<double>(0, (a, p) => a + p.stock * p.buyPrice));
 
-  double salesOfDay(DateTime d) => money(
-        sales
-            .where(
-              (s) => s.date.year == d.year && s.date.month == d.month && s.date.day == d.day,
-            )
-            .fold<double>(0, (a, s) => a + s.total),
-      );
+  static bool _sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+
+  /// مرتجعات اليوم (بتاريخ تسجيل المرتجع، زي التقارير).
+  double returnsOfDay(DateTime d) => money(returns.where((r) => _sameDay(r.date, d)).fold<double>(0, (a, r) => a + r.refund));
+
+  /// إجمالي مبيعات اليوم قبل خصم المرتجعات.
+  double grossSalesOfDay(DateTime d) => money(sales.where((s) => _sameDay(s.date, d)).fold<double>(0, (a, s) => a + s.total));
+
+  /// المبيعات اليوم (الصافي) = إجمالي المبيعات - مرتجعات اليوم.
+  double salesOfDay(DateTime d) => money(grossSalesOfDay(d) - returnsOfDay(d));
+
+  /// صافي كمية اليوم = الكميات المباعة - الكميات المرتجعة.
+  double qtyOfDay(DateTime d) {
+    var q = 0.0;
+    for (final s in sales.where((s) => _sameDay(s.date, d))) {
+      for (final it in s.items) {
+        q += it.quantity;
+      }
+    }
+    for (final r in returns.where((r) => _sameDay(r.date, d))) {
+      for (final it in r.items) {
+        q -= it.quantity;
+      }
+    }
+    return money(q);
+  }
 
   // ---------- الحفظ ----------
   Map<String, dynamic> toJson() => {

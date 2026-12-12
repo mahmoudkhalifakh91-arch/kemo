@@ -196,7 +196,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           Wrap(
             children: [
               _summary('ملخص المبيعات', Colors.green, {
-                'مبيعات اليوم': egp(d.salesOfDay(DateTime.now())),
+                'المبيعات اليوم': egp(d.salesOfDay(DateTime.now())),
                 'عدد الفواتير': '${d.sales.length}',
                 'إجمالي المبيعات': egp(d.totalSales),
                 'إجمالي الأرباح': egp(d.totalProfit),
@@ -353,9 +353,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           icon: const Icon(Icons.delete, color: Colors.red),
                           label: const Text('حذف'),
                           onPressed: () async {
+                            final retValue = store.data.returnsOfSale(s.number);
                             if (await confirm(
                               context,
-                              'هل تريد حذف هذه الفاتورة نهائيًا؟ سترجع الكميات للمخزن.',
+                              retValue > 0
+                                  ? 'الفاتورة عليها مرتجعات بقيمة ${egp(retValue)}. هيتحذف الاتنين مع بعض نهائيًا، '
+                                      'وهترجع للمخزن الكميات اللي لسه مع العميل بس (المباع - المرتجع). متأكد؟'
+                                  : 'هل تريد حذف هذه الفاتورة نهائيًا؟ سترجع الكميات للمخزن.',
                             )) {
                               guard(context, () => store.mutate((d) => d.deleteSale(s.number)), 'تم حذف الفاتورة');
                             }

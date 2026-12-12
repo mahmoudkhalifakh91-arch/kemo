@@ -266,19 +266,33 @@ class _NavPanel extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'مبيعات اليوم',
-                  style: TextStyle(color: Brand.navy100, fontSize: 12),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  egp(store.data.salesOfDay(DateTime.now())),
-                  style: const TextStyle(
-                    color: Brand.gold300,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
+                Builder(builder: (context) {
+                  final now = DateTime.now();
+                  final d = store.data;
+                  Widget line(String label, String value, {Color? color, bool big = false}) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(label, style: TextStyle(color: Brand.navy100, fontSize: big ? 13 : 12, fontWeight: big ? FontWeight.w700 : FontWeight.w500)),
+                            Text(
+                              value,
+                              style: TextStyle(color: color ?? Brand.navy100, fontSize: big ? 16 : 13, fontWeight: big ? FontWeight.w800 : FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                      );
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      line('إجمالي المبيعات اليوم', egp(d.grossSalesOfDay(now))),
+                      line('مرتجعات اليوم', egp(d.returnsOfDay(now)), color: d.returnsOfDay(now) > 0 ? const Color(0xFFFFB4AB) : null),
+                      const Divider(height: 10, color: Brand.navy100, thickness: 0.4),
+                      line('المبيعات اليوم', egp(d.salesOfDay(now)), color: Brand.gold300, big: true),
+                      line('الكمية', num2(d.qtyOfDay(now))),
+                    ],
+                  );
+                }),
               ],
             ),
           ),

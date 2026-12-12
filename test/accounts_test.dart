@@ -50,7 +50,46 @@ void main() {
     expect(d.product(1)!.stock, 24);
     expect(d.customerDebt(s.customerId!), 0);
     expect(() => d.addReturn(s.number, [5]), throwsA(isA<PosException>()));
-    expect(() => d.deleteSale(s.number), throwsA(isA<PosException>()));
+  });
+
+  test('حذف فاتورة عليها مرتجع: المخزون والدين يترجعوا صح والمرتجع يتحذف معاها', () {
+    final d = PosData.sample();
+    final before = d.product(1)!.stock;
+    final s = d.completeSale([unitLine(d, 1, 3)], customerName: 'عميل', paid: 100); // 240، دين 140
+    final cid = s.customerId!;
+    d.addReturn(s.number, [2]); // رجع 2 للمخزن
+    expect(d.product(1)!.stock, before - 1);
+    d.deleteSale(s.number);
+    expect(d.product(1)!.stock, before); // رجع الواحد اللي كان لسه مع العميل بس
+    expect(d.sales, isEmpty);
+    expect(d.returns, isEmpty);
+    expect(d.customerDebt(cid), 0);
+  });
+
+  test('صافي مبيعات وكمية اليوم بعد المرتجع', () {
+    final d = PosData.sample();
+    final s = d.completeSale([unitLine(d, 1, 3)]); // 240، 3 قطع
+    expect(d.salesOfDay(DateTime.now()), 240);
+    expect(d.qtyOfDay(DateTime.now()), 3);
+    d.addReturn(s.number, [1]); // 80
+    expect(d.returnsOfDay(DateTime.now()), 80);
+    expect(d.salesOfDay(DateTime.now()), 160);
+    expect(d.qtyOfDay(DateTime.now()), 2);
+  });
+
+  test('previewSale: معاينة من غير ما يتغيّر مخزون ولا رقم فاتورة ولا عملاء', () {
+    final d = PosData.sample();
+    final stock = d.product(1)!.stock;
+    final next = d.nextInvoice;
+    final customers = d.customers.length;
+    final draft = d.previewSale([unitLine(d, 1, 3)], customerName: 'جديد', paid: 100);
+    expect(draft.number, next);
+    expect(draft.due, 140);
+    expect(d.product(1)!.stock, stock);
+    expect(d.nextInvoice, next);
+    expect(d.sales, isEmpty);
+    expect(d.customers.length, customers);
+    expect(() => d.previewSale([unitLine(d, 1, 3)], paid: 100), throwsA(isA<PosException>())); // أجل من غير عميل
   });
 
   test('تقرير المبيعات بيخصم المرتجعات', () {
