@@ -95,7 +95,9 @@ class InvoicePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final customer = sale.customerName.isEmpty ? 'عميل نقدي' : sale.customerName;
     final finalTotal = sale.total + previousDebt;
-    final remaining = finalTotal - sale.paid < 0 ? 0.0 : finalTotal - sale.paid;
+    // إجمالي المتحصّل فعليًا = المدفوع على الفاتورة + أي فايض اتحصّل تلقائي من دين سابق.
+    final tendered = sale.paid + sale.oldDebtCollected;
+    final remaining = finalTotal - tendered < 0 ? 0.0 : finalTotal - tendered;
     final footer = <String>[
       if (settings.thanksText.isNotEmpty) settings.thanksText,
       if (settings.storePhone.isNotEmpty) 'للتواصل: ${settings.storePhone}',
@@ -189,7 +191,7 @@ class InvoicePage extends StatelessWidget {
                       _line('إجمالي المنتجات: ${_a(sale.total)}'),
                       _line('ديون سابقة: ${_a(previousDebt)}'),
                       _line('الإجمالي النهائي: ${_a(finalTotal)}'),
-                      _line('المدفوع: ${_a(sale.paid)}'),
+                      _line('المدفوع: ${_a(tendered)}'),
                       _line('المتبقي على العميل: ${_a(remaining)}'),
                     ],
                   ),

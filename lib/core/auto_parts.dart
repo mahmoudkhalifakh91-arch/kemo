@@ -36,4 +36,7 @@ const autoBrands = <String>[
 ];
 
 /// حالة القطعة.
-const autoConditions = <String>['أصلي', 'تجاري', 'تجديد', 'مستعمل'];
+const autoConditions = <String>['أصلي', 'جديد', 'مستعمل'];
+
+/// يحوّل القيم القديمة (تجديد) للتسمية الجديدة.
+String normalizeCondition(String? c) => c == 'تجديد' ? 'جديد' : (c ?? '');

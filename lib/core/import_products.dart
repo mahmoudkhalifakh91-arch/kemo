@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 
+import 'auto_parts.dart';
 import 'format.dart';
 import 'models.dart';
 import 'pos_data.dart';
@@ -379,7 +380,7 @@ ImportPreview parseProducts(List<List<String>> table, PosData data) {
               brand: brand,
               fitment: fitment,
               spec: spec,
-              condition: condition,
+              condition: normalizeCondition(condition),
               shelf: shelf,
               warrantyDays: warrantyDays,
               stock: money(bags * w),
@@ -409,7 +410,7 @@ ImportPreview parseProducts(List<List<String>> table, PosData data) {
               brand: brand,
               fitment: fitment,
               spec: spec,
-              condition: condition,
+              condition: normalizeCondition(condition),
               shelf: shelf,
               warrantyDays: warrantyDays,
               stock: stock,

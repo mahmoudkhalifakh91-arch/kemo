@@ -496,6 +496,7 @@ class _CartPanelState extends State<CartPanel> {
   final _paid = TextEditingController();
   final _name = TextEditingController();
   final _phone = TextEditingController();
+  final _nameFocus = FocusNode();
   bool _hadItems = false;
 
   @override
@@ -504,6 +505,7 @@ class _CartPanelState extends State<CartPanel> {
     _paid.dispose();
     _name.dispose();
     _phone.dispose();
+    _nameFocus.dispose();
     super.dispose();
   }
 
@@ -676,6 +678,12 @@ class _CartPanelState extends State<CartPanel> {
     final valid = discount != null && discount >= 0 && discount <= store.cartTotal;
     final net = money(store.cartTotal - (valid ? discount : 0));
     final paid = parseNum(_paid.text);
+    // دين سابق على العميل المكتوب اسمه/هاتفه، والفايض اللي هيتحصّل منه تلقائي.
+    final typed = store.data.findCustomer(_name.text, _phone.text);
+    final prevDebt = typed == null ? 0.0 : store.data.customerDebt(typed.id);
+    final collected = (paid != null && paid > net + 0.004 && prevDebt > 0.004)
+        ? money((paid - net) > prevDebt ? prevDebt : paid - net)
+        : 0.0;
 
     Widget line(String label, String value, {Color? color, double size = 14}) => Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -703,11 +711,64 @@ class _CartPanelState extends State<CartPanel> {
           Row(
             children: [
               Expanded(
-                child: TextField(
-                  controller: _name,
-                  textInputAction: TextInputAction.next,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(labelText: 'اسم العميل (اختياري)'),
+                child: RawAutocomplete<Customer>(
+                  textEditingController: _name,
+                  focusNode: _nameFocus,
+                  displayStringForOption: (c) => c.name,
+                  optionsBuilder: (v) {
+                    final q = v.text.trim();
+                    if (q.isEmpty) return const Iterable<Customer>.empty();
+                    return store.data.customers
+                        .where((c) => c.name.contains(q) || (c.phone.isNotEmpty && c.phone.contains(q)))
+                        .take(6);
+                  },
+                  onSelected: (c) => setState(() {
+                    _name.text = c.name;
+                    _phone.text = c.phone;
+                  }),
+                  fieldViewBuilder: (context, controller, focusNode, onSubmit) => TextField(
+                    controller: controller,
+                    focusNode: focusNode,
+                    textInputAction: TextInputAction.next,
+                    onChanged: (_) => setState(() {}),
+                    onSubmitted: (_) => onSubmit(),
+                    decoration: InputDecoration(
+                      labelText: 'اسم العميل (اختياري)',
+                      helperText: controller.text.trim().isNotEmpty && typed == null && _phone.text.trim().isEmpty
+                          ? 'عميل جديد — هيتضاف تلقائي عند الحفظ'
+                          : null,
+                      helperStyle: TextStyle(color: Colors.green.shade700, fontSize: 11),
+                    ),
+                  ),
+                  optionsViewBuilder: (context, onSelected, options) => Align(
+                    alignment: AlignmentDirectional.topStart,
+                    child: Material(
+                      elevation: 4,
+                      borderRadius: BorderRadius.circular(8),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 280, maxHeight: 240),
+                        child: ListView(
+                          padding: EdgeInsets.zero,
+                          shrinkWrap: true,
+                          children: [
+                            for (final c in options)
+                              ListTile(
+                                dense: true,
+                                title: Text(c.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                subtitle: c.phone.isEmpty ? null : Text(c.phone),
+                                trailing: store.data.customerDebt(c.id) > 0.004
+                                    ? Text(
+                                        'عليه ${egp(store.data.customerDebt(c.id))}',
+                                        style: TextStyle(fontSize: 11, color: Brand.gold700, fontWeight: FontWeight.w700),
+                                      )
+                                    : null,
+                                onTap: () => onSelected(c),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -777,12 +838,17 @@ class _CartPanelState extends State<CartPanel> {
             ),
           ),
           const SizedBox(height: 8),
-          if (paid != null)
+          if (paid != null) ...[
+            if (prevDebt > 0.004)
+              line('ديون سابقة:', egp(prevDebt), color: Brand.gold700),
+            if (collected > 0.004)
+              line('هيتحصّل من الدين السابق:', egp(collected), color: Brand.gold700),
             line(
               paid >= net ? 'الباقي للعميل:' : 'دين على العميل (أجل):',
-              egp(money((paid - net).abs())),
+              egp(money(paid >= net ? paid - net - collected : net - paid)),
               color: paid >= net ? Colors.green.shade700 : Brand.gold700,
             ),
+          ],
           if (store.user?.isManager ?? false)
             line(
               'الربح المتوقع:',

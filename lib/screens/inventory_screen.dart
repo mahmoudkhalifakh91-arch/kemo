@@ -294,7 +294,7 @@ class _ProductDialogState extends State<_ProductDialog> {
   late final _spec = TextEditingController(text: p?.spec);
   late final _shelf = TextEditingController(text: p?.shelf);
   late final _warranty = TextEditingController(text: (p?.warrantyDays ?? 0) > 0 ? '${p!.warrantyDays}' : '');
-  late String _condition = autoConditions.contains(p?.condition) ? p!.condition : '';
+  late String _condition = autoConditions.contains(normalizeCondition(p?.condition)) ? normalizeCondition(p?.condition) : '';
 
   // بالقطعة / بالمتر
   late final _unit = TextEditingController(text: (p != null && !_wasBulk && !p!.isMeter && !p!.isKilo) ? p!.unitLabel : '');

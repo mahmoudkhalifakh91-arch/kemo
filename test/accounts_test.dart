@@ -132,4 +132,47 @@ void main() {
     expect(back.expenses.length, 1);
     expect(back.customerDebt(s.customerId!), 110);
   });
+  test('عميل جديد بمديونية سابقة: الدين يظهر والسداد ينزّله', () {
+    final d = PosData.sample();
+    d.saveCustomer(const Customer(id: 900, name: 'عميل قديم', page: '12', openingBalance: 500));
+    expect(d.customerDebt(900), 500);
+    d.addPayment(900, 200);
+    expect(d.customerDebt(900), 300);
+    expect(d.customers.firstWhere((c) => c.id == 900).page, '12');
+  });
+
+  test('تعديل عميل: الرصيد السابق مبيتغيّرش إلا لو setOpening', () {
+    final d = PosData.sample();
+    d.saveCustomer(const Customer(id: 902, name: 'س', openingBalance: 100));
+    d.saveCustomer(const Customer(id: 902, name: 'س', openingBalance: 999));
+    expect(d.customerDebt(902), 100);
+    d.saveCustomer(const Customer(id: 902, name: 'س', openingBalance: 250), setOpening: true);
+    expect(d.customerDebt(902), 250);
+  });
+
+  test('الحد الأقصى للدين: البيع بالأجل اللي يعدّيه يترفض', () {
+    final d = PosData.sample();
+    d.saveCustomer(const Customer(id: 901, name: 'محدود', creditLimit: 300, openingBalance: 100));
+    final s = d.completeSale([unitLine(d, 1, 1)], customerId: 901, paid: 0); // 80: الدين يبقى 180 مسموح
+    expect(s.due, 80);
+    expect(d.customerDebt(901), 180);
+    expect(() => d.completeSale([unitLine(d, 1, 3)], customerId: 901, paid: 0), throwsA(isA<PosException>()));
+    expect(() => d.previewSale([unitLine(d, 1, 3)], customerId: 901, paid: 0), throwsA(isA<PosException>()));
+  });
+
+  test('مبيعات وأرباح الوردية تتصفر بعد قفل الوردية وتبدأ من جديد', () {
+    final d = PosData.sample();
+    d.completeSale([unitLine(d, 1, 2)], cashier: 'ali'); // 160، ربح (80-50)*2=60
+    expect(d.shiftTotals('ali').sales, 160);
+    expect(d.shiftTotals('ali').profit, 60);
+    d.closeShift('ali', opening: 0, counted: 160);
+    expect(d.shiftTotals('ali').sales, 0);
+    expect(d.shiftTotals('ali').profit, 0);
+    d.completeSale([unitLine(d, 1, 1)], cashier: 'ali'); // 80 بس بعد القفل
+    expect(d.shiftTotals('ali').sales, 80);
+    // كاشير تاني مابيتأثرش بقفل وردية ali
+    d.completeSale([unitLine(d, 1, 1)], cashier: 'sara');
+    expect(d.shiftTotals('sara').sales, 80);
+  });
+
 }

@@ -293,6 +293,15 @@ class PosData {
     return items;
   }
 
+  /// العميل المطابق للاسم/الهاتف المكتوبين (بالهاتف أولاً ثم بالاسم) من غير ما يضيف حاجة.
+  Customer? findCustomer(String name, String phone) {
+    final n = name.trim(), p = phone.trim();
+    Customer? found;
+    if (p.isNotEmpty) found = customers.where((c) => c.phone == p).firstOrNull;
+    found ??= n.isEmpty ? null : customers.where((c) => c.name == n && (p.isEmpty || c.phone.isEmpty)).firstOrNull;
+    return found;
+  }
+
   /// فاتورة مؤقتة للمعاينة قبل الحفظ: نفس شروط البيع بالظبط، لكن مفيش حاجة بتتغيّر
   /// (المخزون، رقم الفاتورة، العملاء، السجل).
   Sale previewSale(
@@ -311,6 +320,8 @@ class PosData {
     for (final c in customers) {
       if (c.id == customerId) found = c;
     }
+    // نفس ربط العميل اللي بيحصل وقت الحفظ (بالهاتف ثم الاسم)، عشان المعاينة تعرض ديونه السابقة صح.
+    found ??= findCustomer(customerName, customerPhone);
     final name = customerName.trim();
     final phone = customerPhone.trim();
     final net = money(items.fold<double>(0, (a, i) => a + i.lineTotal) - discount);
@@ -319,6 +330,22 @@ class PosData {
       throw PosException('ادخل اسم العميل أو رقم هاتفه للبيع بالأجل');
     }
     if (paid != null && (!paid.isFinite || paid < 0)) throw PosException('المبلغ المدفوع غير صحيح');
+    if (isCredit) {
+      var match = found;
+      if (match == null && phone.isNotEmpty) match = customers.where((c) => c.phone == phone).firstOrNull;
+      match ??= name.isEmpty ? null : customers.where((c) => c.name == name && (phone.isEmpty || c.phone.isEmpty)).firstOrNull;
+      _checkCreditLimit(match, net - paid!);
+    }
+    // فايض المدفوع هيتحصّل تلقائي من أي دين سابق على نفس العميل (للعرض بس هنا، الفاتورة لسه معاينة).
+    var overpayApplied = 0.0;
+    if (!isCredit && paid != null && paid > net + 0.004) {
+      final match = found ?? findCustomer(name, phone);
+      if (match != null) {
+        final overpaid = money(paid - net);
+        final priorDebt = customerDebt(match.id);
+        overpayApplied = overpaid > priorDebt ? priorDebt : overpaid;
+      }
+    }
     return Sale(
       number: nextInvoice,
       date: DateTime.now(),
@@ -329,6 +356,7 @@ class PosData {
       customerPhone: found?.phone ?? phone,
       paidAmount: isCredit ? money(paid!) : null,
       cashier: cashier,
+      oldDebtCollected: money(overpayApplied),
     );
   }
 
@@ -364,12 +392,23 @@ class PosData {
       if (found == null) {
         found = Customer(id: newId(), name: name.isEmpty ? phone : name, phone: phone);
         customers.insert(0, found);
+      } else if (isCredit) {
+        _checkCreditLimit(found, net - paid!);
       }
+    } else if (isCredit) {
+      _checkCreditLimit(found, net - paid!);
     }
     final linkedId = found?.id;
     if (found != null) {
       if (name.isEmpty) name = found.name;
       if (phone.isEmpty) phone = found.phone;
+    }
+    // فايض المدفوع عن قيمة الفاتورة دي بيتحصّل تلقائي من أي دين سابق على نفس العميل.
+    var overpayApplied = 0.0;
+    if (!isCredit && found != null && paid != null && paid > net + 0.004) {
+      final overpaid = money(paid - net);
+      final priorDebt = customerDebt(found.id);
+      overpayApplied = overpaid > priorDebt ? priorDebt : overpaid;
     }
     final sale = Sale(
       number: nextInvoice++,
@@ -381,6 +420,7 @@ class PosData {
       customerPhone: phone,
       paidAmount: isCredit ? money(paid!) : null,
       cashier: cashier,
+      oldDebtCollected: money(overpayApplied),
     );
     for (final it in items) {
       _adjustStock(it.productId, -it.stockUse);
@@ -436,6 +476,7 @@ class PosData {
       customerPhone: old.customerPhone,
       cashier: old.cashier,
       paidAmount: old.paidAmount == null ? null : (old.paidAmount! > money(items.fold<double>(0, (a, x) => a + x.lineTotal) - discount) ? null : old.paidAmount),
+      oldDebtCollected: old.oldDebtCollected,
     );
     sales[i] = updated;
     addLog('تعديل فاتورة', 'فاتورة ${old.number}: ${old.total} → ${updated.total}');
@@ -498,6 +539,7 @@ class PosData {
     double price, {
     String unit = soldUnit,
     int? supplierId,
+    String supplierName = '',
     double? paid,
     DateTime? now,
   }) {
@@ -517,8 +559,25 @@ class PosData {
     if (supplierId != null && !suppliers.any((x) => x.id == supplierId)) throw PosException('المورد غير موجود');
     if (paid != null && (!paid.isFinite || paid < 0)) throw PosException('المبلغ المدفوع غير صحيح');
     final totalCost = money(price * quantity);
-    if (paid != null && paid < totalCost - 0.004 && supplierId == null) {
+    final typedSupplier = supplierName.trim();
+    if (paid != null && paid < totalCost - 0.004 && supplierId == null && typedSupplier.isEmpty) {
       throw PosException('اختار المورد للشراء بالأجل');
+    }
+    // المورد: المختار، أو المكتوب اسمه (لو موجود نستخدمه، ولو لأ نضيفه تلقائي).
+    Supplier? sup = supplierId == null ? null : suppliers.where((x) => x.id == supplierId).firstOrNull;
+    if (sup == null && typedSupplier.isNotEmpty) {
+      sup = findSupplier(typedSupplier);
+      if (sup == null) {
+        sup = Supplier(id: newId(), name: typedSupplier);
+        suppliers.insert(0, sup);
+      }
+    }
+    // فايض المدفوع عن قيمة المشتريات دي بيتسدّد تلقائي من أي دين سابق للمورد ده.
+    var overpayApplied = 0.0;
+    if (sup != null && paid != null && paid > totalCost + 0.004) {
+      final overpaid = money(paid - totalCost);
+      final priorDebt = supplierBalance(sup.id);
+      overpayApplied = overpaid > priorDebt ? priorDebt : overpaid;
     }
     final added = u == soldBag ? quantity * p.bagWeightKg : quantity;
     final costPerStockUnit = u == soldBag ? price / p.bagWeightKg : price;
@@ -534,8 +593,9 @@ class PosData {
         unit: u,
         unitLabel: p.labelFor(u),
         bagWeightKg: p.bagWeightKg,
-        supplierId: supplierId,
+        supplierId: sup?.id,
         paidAmount: (paid == null || paid >= totalCost) ? null : money(paid),
+        oldDebtPaid: money(overpayApplied),
       ),
     );
     final i = products.indexWhere((x) => x.id == productId);
@@ -543,13 +603,33 @@ class PosData {
   }
 
   // ---------- العملاء ----------
-  void saveCustomer(Customer c) {
+  /// حفظ عميل جديد أو تعديله. الرصيد السابق ([Customer.openingBalance]) بيتسجّل للعميل الجديد،
+  /// ولما نعدّل عميل موجود بيتغيّر بس لو [setOpening] = true (المدير بس من الشاشة).
+  void saveCustomer(Customer c, {bool setOpening = false}) {
     if (c.name.trim().isEmpty) throw PosException('ادخل اسم العميل');
+    if (!c.creditLimit.isFinite || c.creditLimit < 0) throw PosException('الحد الأقصى غير صحيح');
+    if (!c.openingBalance.isFinite || c.openingBalance < 0) throw PosException('المديونية السابقة غير صحيحة');
     final i = customers.indexWhere((x) => x.id == c.id);
     if (i >= 0) {
-      customers[i] = c.withOpening(customers[i].openingBalance); // الرصيد المرحّل مش بيتعدّل من الشاشة
+      final old = customers[i];
+      if (setOpening && (c.openingBalance - old.openingBalance).abs() > 0.004) {
+        addLog('تعديل رصيد سابق لعميل', '${c.name}: ${old.openingBalance} ← ${c.openingBalance}');
+        customers[i] = c;
+      } else {
+        customers[i] = c.withOpening(old.openingBalance); // الرصيد المرحّل مش بيتعدّل من الشاشة
+      }
     } else {
       customers.insert(0, c);
+      if (c.openingBalance > 0.004) addLog('إضافة عميل بمديونية سابقة', '${c.name}: ${c.openingBalance}');
+    }
+  }
+
+  /// بيرفض البيع بالأجل لو الدين بعد الفاتورة هيعدّي الحد الأقصى للعميل (لو متحدد).
+  void _checkCreditLimit(Customer? c, double due) {
+    if (c == null || c.creditLimit <= 0) return;
+    final after = money(customerDebt(c.id) + due);
+    if (after > c.creditLimit + 0.004) {
+      throw PosException('البيع ده هيخلّي دين ${c.name} $after، وده أكبر من حده الأقصى ${c.creditLimit}');
     }
   }
 
@@ -578,7 +658,7 @@ class PosData {
   double _customerFlow(int id) {
     var debt = 0.0;
     for (final s in sales) {
-      if (s.customerId == id) debt += s.due;
+      if (s.customerId == id) debt += s.due - s.oldDebtCollected;
     }
     for (final r in returns) {
       if (r.customerId == id) debt -= r.creditReduction;
@@ -617,13 +697,30 @@ class PosData {
   }
 
   // ---------- الموردين ----------
-  void saveSupplier(Supplier s) {
+  /// المورد المطابق للاسم المكتوب (من غير ما يضيف حاجة).
+  Supplier? findSupplier(String name) {
+    final n = name.trim();
+    if (n.isEmpty) return null;
+    return suppliers.where((x) => x.name == n).firstOrNull;
+  }
+
+  /// حفظ مورد جديد أو تعديله. المبلغ السابق المستحق له ([Supplier.openingBalance]) بيتسجّل للمورد الجديد،
+  /// ولما نعدّل مورد موجود بيتغيّر بس لو [setOpening] = true (المدير بس من الشاشة).
+  void saveSupplier(Supplier s, {bool setOpening = false}) {
     if (s.name.trim().isEmpty) throw PosException('ادخل اسم المورد');
+    if (!s.openingBalance.isFinite || s.openingBalance < 0) throw PosException('المبلغ السابق غير صحيح');
     final i = suppliers.indexWhere((x) => x.id == s.id);
     if (i >= 0) {
-      suppliers[i] = s.withOpening(suppliers[i].openingBalance);
+      final old = suppliers[i];
+      if (setOpening && (s.openingBalance - old.openingBalance).abs() > 0.004) {
+        addLog('تعديل مبلغ سابق لمورد', '${s.name}: ${old.openingBalance} ← ${s.openingBalance}');
+        suppliers[i] = s;
+      } else {
+        suppliers[i] = s.withOpening(old.openingBalance);
+      }
     } else {
       suppliers.insert(0, s);
+      if (s.openingBalance > 0.004) addLog('إضافة مورد بمبلغ سابق مستحق', '${s.name}: ${s.openingBalance}');
     }
   }
 
@@ -646,7 +743,7 @@ class PosData {
   double _supplierFlow(int id) {
     var bal = 0.0;
     for (final p in purchases) {
-      if (p.supplierId == id) bal += p.due;
+      if (p.supplierId == id) bal += p.due - p.oldDebtPaid;
     }
     for (final p in supplierPayments) {
       if (p.supplierId == id) bal -= p.amount;
@@ -784,7 +881,18 @@ class PosData {
       money(returns.where((r) => r.saleNumber == saleNumber).fold<double>(0, (a, r) => a + r.refund));
 
   // ---------- قفل الوردية ----------
-  Shift? lastShift(String cashier) => shifts.where((s) => s.cashier == cashier).firstOrNull;
+Shift? lastShift(String cashier) => shifts.where((s) => s.cashier == cashier).firstOrNull;
+
+  /// مبيعات وأرباح الوردية الحالية بس: من آخر قفل وردية للكاشير ده لحد دلوقتي.
+  /// قبل أول قفل وردية بتبقى من بداية الاستخدام (زي ما كانت قبل كده)، وبعد كل قفل بتبدأ من صفر.
+  ({double sales, double profit}) shiftTotals(String cashier) {
+    final from = lastShift(cashier)?.to ?? DateTime(2000);
+    final mine = sales.where((s) => s.cashier == cashier && s.date.isAfter(from));
+    return (
+      sales: money(mine.fold<double>(0, (a, s) => a + s.total)),
+      profit: money(mine.fold<double>(0, (a, s) => a + s.profit)),
+    );
+  }
 
   /// ملخص حركة الكاشير من آخر قفل لحد دلوقتي.
   ({DateTime from, double opening, double cashSales, double collections, double refunds, double expenses, double supplierPaid, double expected}) shiftSummary(

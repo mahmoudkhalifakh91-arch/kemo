@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';
+import '../core/pos_data.dart';
 import '../core/statement.dart';
 import '../export.dart';
 import '../invoice/statement_preview.dart';
@@ -342,6 +343,15 @@ void openCustomerStatement(BuildContext context, PosStore store, Customer c) {
               plus: s.due,
               saleNumber: s.number,
             ));
+            if (s.oldDebtCollected > 0.004) {
+              list.add(StatementEntry(
+                s.date,
+                'تحصيل من فاتورة #${invoiceLabel(s.number)}',
+                'فايض المدفوع اتخصم من الدين السابق',
+                minus: s.oldDebtCollected,
+                saleNumber: s.number,
+              ));
+            }
           }
           for (final r in d.returns.where((r) => r.customerId == c.id)) {
             list.add(StatementEntry(
@@ -397,12 +407,14 @@ class SuppliersScreen extends StatefulWidget {
 class _SuppliersScreenState extends State<SuppliersScreen> {
   final _name = TextEditingController();
   final _phone = TextEditingController();
+  final _opening = TextEditingController();
   Supplier? _editing;
 
   @override
   void dispose() {
     _name.dispose();
     _phone.dispose();
+    _opening.dispose();
     super.dispose();
   }
 
@@ -410,13 +422,32 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
         _editing = null;
         _name.clear();
         _phone.clear();
+        _opening.clear();
       });
 
+  double _amount(TextEditingController c) {
+    if (c.text.trim().isEmpty) return 0;
+    final v = parseNum(c.text);
+    if (v == null) throw PosException('اكتب رقم صحيح');
+    return v;
+  }
+
   void _save() {
+    final manager = widget.store.user?.isManager ?? false;
+    final old = _editing;
     final ok = guard(
       context,
       () => widget.store.mutate(
-        (d) => d.saveSupplier(Supplier(id: _editing?.id ?? d.newId(), name: _name.text.trim(), phone: _phone.text.trim())),
+        (d) => d.saveSupplier(
+          Supplier(
+            id: old?.id ?? d.newId(),
+            name: _name.text.trim(),
+            phone: _phone.text.trim(),
+            // المبلغ المستحق سابقًا للمدير بس
+            openingBalance: manager ? _amount(_opening) : (old?.openingBalance ?? 0),
+          ),
+          setOpening: manager,
+        ),
       ),
       'تم حفظ المورد',
     );
@@ -446,6 +477,14 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
                 '${num2(p.quantity)} ${p.unitLabel} • الإجمالي ${egp(p.total)} • المدفوع ${egp(p.paid)}',
                 plus: p.due,
               ));
+              if (p.oldDebtPaid > 0.004) {
+                list.add(StatementEntry(
+                  p.date,
+                  'سداد من مشتريات: ${p.productName}',
+                  'فايض المدفوع اتخصم من الدين السابق',
+                  minus: p.oldDebtPaid,
+                ));
+              }
             }
             for (final p in d.supplierPayments.where((p) => p.supplierId == s.id)) {
               list.add(StatementEntry(p.date, 'دفعة للمورد', p.note, minus: p.amount));
@@ -487,7 +526,9 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
       children: [
         const SectionTitle('إضافة / تعديل مورد'),
         field(_name, 'اسم المورد'),
-        field(_phone, 'رقم الهاتف', onSubmitted: (_) => _save()),
+        field(_phone, 'رقم الهاتف', onSubmitted: manager ? null : (_) => _save()),
+        if (manager)
+          field(_opening, 'له عندي مبلغ سابق قد ايه', number: true, hint: 'لو عليك فلوس له قبل البرنامج', onSubmitted: (_) => _save()),
         Wrap(
           spacing: 8,
           children: [
@@ -513,6 +554,7 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
                             _editing = s;
                             _name.text = s.name;
                             _phone.text = s.phone;
+                            _opening.text = s.openingBalance > 0 ? num2(s.openingBalance) : '';
                           }),
                         ),
                         IconButton(

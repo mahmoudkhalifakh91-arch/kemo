@@ -10,7 +10,7 @@ const starter = Product(
   brand: 'Mitsubishi',
   fitment: 'لانسر 2008-2015',
   spec: '12V 1.4kW',
-  condition: 'تجديد',
+  condition: 'جديد',
   shelf: 'A3',
   warrantyDays: 90,
   stock: 5,
@@ -24,7 +24,7 @@ void main() {
     expect(p.partNo, 'M002T85771');
     expect(p.brand, 'Mitsubishi');
     expect(p.fitment, 'لانسر 2008-2015');
-    expect(p.condition, 'تجديد');
+    expect(p.condition, 'جديد');
     expect(p.warrantyDays, 90);
     expect(p.partLine, 'Mitsubishi  •  M002T85771  •  12V 1.4kW');
   });

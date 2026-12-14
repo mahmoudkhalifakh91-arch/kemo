@@ -87,7 +87,7 @@ class _InvoicePreviewState extends State<InvoicePreview> {
       if (c.id == id) debt += c.openingBalance;
     }
     for (final s in d.sales) {
-      if (s.customerId == id && s.number != widget.sale.number && s.date.isBefore(at)) debt += s.due;
+      if (s.customerId == id && s.number != widget.sale.number && s.date.isBefore(at)) debt += s.due - s.oldDebtCollected;
     }
     for (final r in d.returns) {
       if (r.customerId == id && r.date.isBefore(at)) debt -= r.creditReduction;

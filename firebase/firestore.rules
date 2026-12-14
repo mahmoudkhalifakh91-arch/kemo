@@ -68,8 +68,14 @@ service cloud.firestore {
       }
 
       // العملاء: الموظف يضيف عميل جديد، والمدير بس يعدّل.
+      // المديونية السابقة (openingBalance) والحد الأقصى للدين (creditLimit) للمدير بس:
+      // الموظف يقدر يضيف عميل بس لازم القيمتين دول يبقوا صفر (أو مش موجودين).
       match /customers/{id} {
-        allow read, create: if inShop(shopId);
+        allow read: if inShop(shopId);
+        allow create: if managerOf(shopId)
+                      || (inShop(shopId)
+                          && request.resource.data.get('openingBalance', 0) == 0
+                          && request.resource.data.get('creditLimit', 0) == 0);
         allow update: if managerOf(shopId);
         allow delete: if managerOf(shopId);
       }

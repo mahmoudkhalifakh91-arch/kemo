@@ -295,6 +295,8 @@ class AuthService {
         final doc = (e as Map)['document'];
         if (doc is Map) rows.add(_readDoc(doc));
       }
+      // حساب المطوّر مخفي عن كل المستخدمين (حتى المدير)
+      rows.removeWhere((r) => isDeveloperAccount('${r['username']}') || isDeveloperAccount('${r['email'] ?? ''}'));
       rows.sort((a, b) => '${a['username']}'.compareTo('${b['username']}'));
       return rows;
     } on PosException {

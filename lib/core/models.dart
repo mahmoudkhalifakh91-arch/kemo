@@ -30,7 +30,7 @@ class Product {
 
   /// بيانات قطع غيار كهرباء السيارات (كلها اختيارية):
   /// رقم القطعة (OEM)، الماركة، السيارات المتوافقة، المواصفات (12V / 90A / 1.4kW)،
-  /// الحالة (أصلي / تجاري / تجديد / مستعمل)، مكان التخزين (رف)، ومدة الضمان بالأيام.
+  /// الحالة (أصلي / جديد / مستعمل)، مكان التخزين (رف)، ومدة الضمان بالأيام.
   final String partNo, brand, fitment, spec, condition, shelf;
   final int warrantyDays;
 
@@ -286,6 +286,10 @@ class Sale {
   /// المدير فتح تعديل الفاتورة دي للموظفين. بيتقفل لوحده بعد أول حفظ للتعديل.
   final bool editOpen;
 
+  /// فايض المدفوع اللي اتحصّل تلقائي من دين سابق على نفس العميل (غير فاتورة النهارده).
+  /// بيتخصم من مديونية العميل، ومالوش علاقة بـ [due] أو [paid] بتوع الفاتورة دي.
+  final double oldDebtCollected;
+
   const Sale({
     required this.number,
     required this.date,
@@ -297,6 +301,7 @@ class Sale {
     this.cashier = '',
     this.paidAmount,
     this.editOpen = false,
+    this.oldDebtCollected = 0,
   });
 
   Sale withEditOpen(bool open) => Sale(
@@ -310,6 +315,7 @@ class Sale {
         cashier: cashier,
         paidAmount: paidAmount,
         editOpen: open,
+        oldDebtCollected: oldDebtCollected,
       );
 
   double get subtotal => money(items.fold<double>(0, (s, i) => s + i.lineTotal));
@@ -332,6 +338,7 @@ class Sale {
         'cashier': cashier,
         'paidAmount': paidAmount,
         'editOpen': editOpen,
+        'oldDebtCollected': oldDebtCollected,
       };
 
   factory Sale.fromJson(Map<String, dynamic> j) => Sale(
@@ -345,6 +352,7 @@ class Sale {
         cashier: j['cashier'] as String? ?? '',
         paidAmount: (j['paidAmount'] as num?)?.toDouble(),
         editOpen: j['editOpen'] == true,
+        oldDebtCollected: _d(j['oldDebtCollected']),
       );
 }
 
@@ -360,6 +368,10 @@ class Purchase {
 
   /// null = اتدفع بالكامل للمورد.
   final double? paidAmount;
+
+  /// فايض المدفوع اللي اتسدّد تلقائي من دين سابق للمورد ده (غير مشتريات النهارده).
+  /// بيتخصم من المستحق للمورد، ومالوش علاقة بـ [due] أو [paid] بتوع العملية دي.
+  final double oldDebtPaid;
   const Purchase({
     required this.id,
     required this.productId,
@@ -372,6 +384,7 @@ class Purchase {
     this.bagWeightKg = 0,
     this.supplierId,
     this.paidAmount,
+    this.oldDebtPaid = 0,
   });
   double get total => money(price * quantity);
   double get paid => paidAmount ?? total;
@@ -392,6 +405,7 @@ class Purchase {
         'bagWeightKg': bagWeightKg,
         'supplierId': supplierId,
         'paidAmount': paidAmount,
+        'oldDebtPaid': oldDebtPaid,
       };
 
   factory Purchase.fromJson(Map<String, dynamic> j) => Purchase(
@@ -406,6 +420,7 @@ class Purchase {
         bagWeightKg: _d(j['bagWeightKg']),
         supplierId: (j['supplierId'] as num?)?.toInt(),
         paidAmount: (j['paidAmount'] as num?)?.toDouble(),
+        oldDebtPaid: _d(j['oldDebtPaid']),
       );
 }
 
@@ -413,15 +428,38 @@ class Customer {
   final int id;
   final String name, phone;
 
-  /// رصيد مرحّل من فواتير اتأرشفت (بيتحسب تلقائي وقت الأرشفة، مش بيتعدّل يدوي).
+  /// رقم صفحة العميل في الدفتر الورقي (اختياري).
+  final String page;
+
+  /// أقصى دين مسموح للعميل (0 = من غير حد). البيع بالأجل اللي يعدّيه بيترفض.
+  final double creditLimit;
+
+  /// رصيد سابق على العميل (مديونية قبل استخدام البرنامج، أو مرحّل من فواتير اتأرشفت).
   final double openingBalance;
-  const Customer({required this.id, required this.name, this.phone = '', this.openingBalance = 0});
-  Customer withOpening(double v) => Customer(id: id, name: name, phone: phone, openingBalance: v);
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'phone': phone, 'openingBalance': openingBalance};
+  const Customer({
+    required this.id,
+    required this.name,
+    this.phone = '',
+    this.page = '',
+    this.creditLimit = 0,
+    this.openingBalance = 0,
+  });
+  Customer withOpening(double v) =>
+      Customer(id: id, name: name, phone: phone, page: page, creditLimit: creditLimit, openingBalance: v);
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'phone': phone,
+        'page': page,
+        'creditLimit': creditLimit,
+        'openingBalance': openingBalance,
+      };
   factory Customer.fromJson(Map<String, dynamic> j) => Customer(
         id: _i(j['id']),
         name: j['name'] as String,
         phone: j['phone'] as String? ?? '',
+        page: j['page'] as String? ?? '',
+        creditLimit: _d(j['creditLimit']),
         openingBalance: _d(j['openingBalance']),
       );
 }
