@@ -234,6 +234,24 @@ class _CustomerRowState extends State<_CustomerRow> {
     if (ok) _pay.clear();
   }
 
+  Future<void> _addDebt() async {
+    final c = widget.customer;
+    final r = await askAmount(
+      context,
+      'إضافة دين على ${c.name}',
+      label: 'مبلغ الدين',
+      noteLabel: 'السبب (مثلاً: فاتورة نسيت أسجل أجلها)',
+    );
+    if (r == null || !mounted) return;
+    guard(
+      context,
+      () => widget.store.mutate(
+        (d) => d.addDebt(c.id, r.amount, note: r.note, cashier: widget.store.user?.username ?? ''),
+      ),
+      'تم إضافة الدين',
+    );
+  }
+
   Widget _kv(String k, String v, {Color? color}) => Text.rich(
         TextSpan(
           children: [
@@ -299,6 +317,13 @@ class _CustomerRowState extends State<_CustomerRow> {
                     child: const Text('المبلغ كله'),
                   ),
                 ],
+                if (widget.manager)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.red.shade700),
+                    onPressed: _addDebt,
+                    icon: const Icon(Icons.add_circle_outline, size: 18),
+                    label: const Text('إضافة دين'),
+                  ),
                 OutlinedButton.icon(
                   onPressed: () => openCustomerStatement(context, widget.store, c),
                   icon: const Icon(Icons.receipt_long, size: 18),

@@ -290,6 +290,9 @@ class Sale {
   /// بيتخصم من مديونية العميل، ومالوش علاقة بـ [due] أو [paid] بتوع الفاتورة دي.
   final double oldDebtCollected;
 
+  /// طريقة الدفع للمدفوع (نقدي / فيزا / تحويل / محفظة) وملاحظة الفاتورة.
+  final String paymentMethod, note;
+
   const Sale({
     required this.number,
     required this.date,
@@ -302,6 +305,8 @@ class Sale {
     this.paidAmount,
     this.editOpen = false,
     this.oldDebtCollected = 0,
+    this.paymentMethod = '',
+    this.note = '',
   });
 
   Sale withEditOpen(bool open) => Sale(
@@ -316,6 +321,8 @@ class Sale {
         paidAmount: paidAmount,
         editOpen: open,
         oldDebtCollected: oldDebtCollected,
+        paymentMethod: paymentMethod,
+        note: note,
       );
 
   double get subtotal => money(items.fold<double>(0, (s, i) => s + i.lineTotal));
@@ -339,6 +346,8 @@ class Sale {
         'paidAmount': paidAmount,
         'editOpen': editOpen,
         'oldDebtCollected': oldDebtCollected,
+        'paymentMethod': paymentMethod,
+        'note': note,
       };
 
   factory Sale.fromJson(Map<String, dynamic> j) => Sale(
@@ -353,6 +362,8 @@ class Sale {
         paidAmount: (j['paidAmount'] as num?)?.toDouble(),
         editOpen: j['editOpen'] == true,
         oldDebtCollected: _d(j['oldDebtCollected']),
+        paymentMethod: j['paymentMethod'] as String? ?? '',
+        note: j['note'] as String? ?? '',
       );
 }
 
@@ -577,6 +588,70 @@ class Payment {
   factory Payment.fromJson(Map<String, dynamic> j) => Payment(
         id: _i(j['id']),
         customerId: _i(j['customerId']),
+        amount: _d(j['amount']),
+        date: DateTime.parse(j['date'] as String),
+        note: j['note'] as String? ?? '',
+        cashier: j['cashier'] as String? ?? '',
+      );
+}
+
+/// دين مضاف يدويًا على عميل (فاتورة اتنسي أجلها أو مبلغ مستحق من غير فاتورة). بيزوّد المديونية.
+class DebtAdd {
+  final int id, customerId;
+  final double amount;
+  final DateTime date;
+  final String note, cashier;
+  const DebtAdd({
+    required this.id,
+    required this.customerId,
+    required this.amount,
+    required this.date,
+    this.note = '',
+    this.cashier = '',
+  });
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'customerId': customerId,
+        'amount': amount,
+        'date': date.toIso8601String(),
+        'note': note,
+        'cashier': cashier,
+      };
+  factory DebtAdd.fromJson(Map<String, dynamic> j) => DebtAdd(
+        id: _i(j['id']),
+        customerId: _i(j['customerId']),
+        amount: _d(j['amount']),
+        date: DateTime.parse(j['date'] as String),
+        note: j['note'] as String? ?? '',
+        cashier: j['cashier'] as String? ?? '',
+      );
+}
+
+/// دين مضاف يدويًا للمورد (مشتريات اتنسي أجلها أو مبلغ مستحق للمورد من غير فاتورة مشتريات).
+class SupplierDebtAdd {
+  final int id, supplierId;
+  final double amount;
+  final DateTime date;
+  final String note, cashier;
+  const SupplierDebtAdd({
+    required this.id,
+    required this.supplierId,
+    required this.amount,
+    required this.date,
+    this.note = '',
+    this.cashier = '',
+  });
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'supplierId': supplierId,
+        'amount': amount,
+        'date': date.toIso8601String(),
+        'note': note,
+        'cashier': cashier,
+      };
+  factory SupplierDebtAdd.fromJson(Map<String, dynamic> j) => SupplierDebtAdd(
+        id: _i(j['id']),
+        supplierId: _i(j['supplierId']),
         amount: _d(j['amount']),
         date: DateTime.parse(j['date'] as String),
         note: j['note'] as String? ?? '',

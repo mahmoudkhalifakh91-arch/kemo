@@ -87,8 +87,9 @@ class InvoicePage extends StatelessWidget {
   }
 
   String get _payMethod {
-    if (!sale.isCredit) return 'نقدي';
-    return sale.paid > 0.004 ? 'نقدي + آجل' : 'آجل';
+    final m = sale.paymentMethod.isEmpty ? 'نقدي' : sale.paymentMethod;
+    if (!sale.isCredit) return m;
+    return sale.paid > 0.004 ? '$m + آجل' : 'آجل';
   }
 
   @override
@@ -176,6 +177,7 @@ class InvoicePage extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 _line('طريقة الدفع: $_payMethod'),
+                if (sale.note.isNotEmpty) _line('ملاحظة: ${sale.note}', size: 11),
                 const SizedBox(height: 5),
                 // ملخص الإجماليات
                 Container(

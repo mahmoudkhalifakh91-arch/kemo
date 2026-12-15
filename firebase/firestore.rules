@@ -109,6 +109,11 @@ service cloud.firestore {
         allow update: if managerOf(shopId);
         allow delete: if managerOf(shopId);
       }
+      // ديون العملاء المضافة يدويًا: المدير بس.
+      match /debtAdds/{id} {
+        allow read: if inShop(shopId);
+        allow create, update, delete: if managerOf(shopId);
+      }
       match /expenses/{id} {
         allow read: if inShop(shopId);
         allow create: if inShop(shopId) && request.resource.data.cashierUid == request.auth.uid;
@@ -145,6 +150,10 @@ service cloud.firestore {
         allow delete: if managerOf(shopId);
       }
       match /purchases/{id} {
+        allow read, create, update: if managerOf(shopId);
+        allow delete: if managerOf(shopId);
+      }
+      match /supplierDebtAdds/{id} {
         allow read, create, update: if managerOf(shopId);
         allow delete: if managerOf(shopId);
       }

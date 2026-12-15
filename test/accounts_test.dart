@@ -175,4 +175,39 @@ void main() {
     expect(d.shiftTotals('sara').sales, 80);
   });
 
+  test('إضافة دين يدوي بيزوّد المديونية وبيتحفظ', () {
+    final d = PosData.sample();
+    d.saveCustomer(const Customer(id: 960, name: 'حسام', openingBalance: 900));
+    d.addDebt(960, 250, note: 'فاتورة منسية');
+    expect(d.customerDebt(960), 1150);
+    expect(() => d.addDebt(960, 0), throwsA(isA<PosException>()));
+    d.addPayment(960, 150);
+    expect(d.customerDebt(960), 1000);
+    final back = PosData.fromJson(d.toJson());
+    expect(back.customerDebt(960), 1000);
+    expect(back.debtAdds.single.note, 'فاتورة منسية');
+  });
+
+  test('طريقة الدفع والملاحظة بتتسجل في الفاتورة وبتتحفظ', () {
+    final d = PosData.sample();
+    final s = d.completeSale([unitLine(d, 1, 1)], paymentMethod: 'فيزا', note: '  توصيل بكرة  ');
+    expect(s.paymentMethod, 'فيزا');
+    expect(s.note, 'توصيل بكرة');
+    final back = PosData.fromJson(d.toJson());
+    expect(back.sales.first.paymentMethod, 'فيزا');
+    expect(back.sales.first.note, 'توصيل بكرة');
+  });
+
+  test('إضافة دين يدوي للمورد بيزوّد المستحق وبيتحفظ ومعاه الحذف محمي', () {
+    final d = PosData.sample();
+    d.saveSupplier(const Supplier(id: 970, name: 'مورد', openingBalance: 100));
+    d.addSupplierDebt(970, 400, note: 'مشتريات منسية');
+    expect(d.supplierBalance(970), 500);
+    expect(() => d.addSupplierDebt(970, -1), throwsA(isA<PosException>()));
+    d.addSupplierPayment(970, 200);
+    expect(d.supplierBalance(970), 300);
+    final back = PosData.fromJson(d.toJson());
+    expect(back.supplierBalance(970), 300);
+    expect(() => back.deleteSupplier(970), throwsA(isA<PosException>()));
+  });
 }

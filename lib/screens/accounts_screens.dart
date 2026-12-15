@@ -15,15 +15,16 @@ import '../core/device_ids.dart';
 
 typedef AmountResult = ({double amount, String note});
 
-Future<AmountResult?> askAmount(BuildContext context, String title, {String label = 'المبلغ', double? due}) =>
+Future<AmountResult?> askAmount(BuildContext context, String title,
+        {String label = 'المبلغ', double? due, String noteLabel = 'ملاحظة (اختياري)'}) =>
     showDialog<AmountResult>(
       context: context,
-      builder: (_) => _AmountDialog(title: title, label: label, due: due),
+      builder: (_) => _AmountDialog(title: title, label: label, due: due, noteLabel: noteLabel),
     );
 
 class _AmountDialog extends StatefulWidget {
-  const _AmountDialog({required this.title, required this.label, this.due});
-  final String title, label;
+  const _AmountDialog({required this.title, required this.label, this.due, this.noteLabel = 'ملاحظة (اختياري)'});
+  final String title, label, noteLabel;
   final double? due;
   @override
   State<_AmountDialog> createState() => _AmountDialogState();
@@ -52,7 +53,7 @@ class _AmountDialogState extends State<_AmountDialog> {
                 child: Text('المستحق: ${egp(widget.due!)}', style: const TextStyle(fontWeight: FontWeight.w700)),
               ),
             field(_amount, widget.label, number: true),
-            field(_note, 'ملاحظة (اختياري)'),
+            field(_note, widget.noteLabel),
           ],
         ),
         actions: [
@@ -365,6 +366,9 @@ void openCustomerStatement(BuildContext context, PosStore store, Customer c) {
           for (final p in d.payments.where((p) => p.customerId == c.id)) {
             list.add(StatementEntry(p.date, 'دفعة', p.note, minus: p.amount));
           }
+          for (final a in d.debtAdds.where((a) => a.customerId == c.id)) {
+            list.add(StatementEntry(a.date, 'دين مضاف', a.note, plus: a.amount));
+          }
           final open = d.customers.where((x) => x.id == c.id).firstOrNull?.openingBalance ?? 0;
           if (open.abs() > 0.004) {
             list.add(StatementEntry(
@@ -489,6 +493,9 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
             for (final p in d.supplierPayments.where((p) => p.supplierId == s.id)) {
               list.add(StatementEntry(p.date, 'دفعة للمورد', p.note, minus: p.amount));
             }
+            for (final a in d.supplierDebtAdds.where((a) => a.supplierId == s.id)) {
+              list.add(StatementEntry(a.date, 'دين مضاف', a.note, plus: a.amount));
+            }
             final open = d.suppliers.where((x) => x.id == s.id).firstOrNull?.openingBalance ?? 0;
             if (open.abs() > 0.004) {
               list.add(StatementEntry(
@@ -514,6 +521,24 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
           },
         ),
       ),
+    );
+  }
+
+  /// إضافة دين يدوي للمورد (مشتريات اتنسي أجلها أو مبلغ من غير فاتورة).
+  Future<void> _addDebt(Supplier s) async {
+    final r = await askAmount(
+      context,
+      'إضافة دين للمورد ${s.name}',
+      label: 'مبلغ الدين',
+      noteLabel: 'السبب (مثلاً: مشتريات نسيت أسجل أجلها)',
+    );
+    if (r == null || !mounted) return;
+    guard(
+      context,
+      () => widget.store.mutate(
+        (d) => d.addSupplierDebt(s.id, r.amount, note: r.note, cashier: widget.store.user?.username ?? ''),
+      ),
+      'تم إضافة الدين',
     );
   }
 
@@ -548,6 +573,11 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
                   ? Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        IconButton(
+                          tooltip: 'إضافة دين',
+                          icon: Icon(Icons.add_circle_outline, color: Colors.red.shade700),
+                          onPressed: () => _addDebt(s),
+                        ),
                         IconButton(
                           icon: const Icon(Icons.edit, color: Colors.orange),
                           onPressed: () => setState(() {

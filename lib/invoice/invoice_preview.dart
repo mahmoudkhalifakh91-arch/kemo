@@ -95,6 +95,9 @@ class _InvoicePreviewState extends State<InvoicePreview> {
     for (final p in d.payments) {
       if (p.customerId == id && p.date.isBefore(at)) debt -= p.amount;
     }
+    for (final a in d.debtAdds) {
+      if (a.customerId == id && a.date.isBefore(at)) debt += a.amount;
+    }
     return debt < 0 ? 0 : double.parse(debt.toStringAsFixed(2));
   }
 

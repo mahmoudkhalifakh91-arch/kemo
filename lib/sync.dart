@@ -562,10 +562,12 @@ class SyncEngine extends ChangeNotifier {
     if (d.logs.length > 500) d.logs.removeRange(500, d.logs.length);
     d.shifts.sort((a, b) => b.to.compareTo(a.to));
     d.payments.sort((a, b) => b.date.compareTo(a.date));
+    d.debtAdds.sort((a, b) => b.date.compareTo(a.date));
     d.expenses.sort((a, b) => b.date.compareTo(a.date));
     d.returns.sort((a, b) => b.date.compareTo(a.date));
     d.purchases.sort((a, b) => b.date.compareTo(a.date));
     d.supplierPayments.sort((a, b) => b.date.compareTo(a.date));
+    d.supplierDebtAdds.sort((a, b) => b.date.compareTo(a.date));
   }
 
   void _afterApply() {
@@ -654,6 +656,8 @@ class SyncEngine extends ChangeNotifier {
       final d = _host.data;
       final hasLocalWork = d.sales.isNotEmpty ||
           d.payments.isNotEmpty ||
+          d.debtAdds.isNotEmpty ||
+          d.supplierDebtAdds.isNotEmpty ||
           d.expenses.isNotEmpty ||
           d.purchases.isNotEmpty ||
           d.returns.isNotEmpty;
