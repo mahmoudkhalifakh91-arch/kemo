@@ -171,7 +171,7 @@ final List<SyncCollection> syncCollections = [
     upsert: (d, j) => _put<SupplierDebtAdd>(d.supplierDebtAdds, SupplierDebtAdd.fromJson(j), (x) => x.id),
     remove: (d, id) => d.supplierDebtAdds.removeWhere((x) => x.id == id),
     clear: (d) => d.supplierDebtAdds.clear(),
-    attributed: true,
+    managerOnly: true,
   ),
   SyncCollection(
     name: 'supplierPayments',
