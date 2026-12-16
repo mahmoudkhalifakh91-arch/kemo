@@ -47,6 +47,9 @@ class SyncEngine extends ChangeNotifier {
   final SyncShadow _shadow = SyncShadow();
 
   String? _letter;
+  // هوية التثبيت (المتصفح/الجهاز ده): بتتحفظ محلياً، وبتفرّق عمليات الأجهزة اللي بتشارك نفس الحرف.
+  String? _inst;
+  String get _instId => _inst ??= 'i${Random().nextInt(1 << 30).toRadixString(36)}';
   String? _shop;
   bool _ready = false;
   String _cursor = '';
@@ -91,6 +94,7 @@ class SyncEngine extends ChangeNotifier {
     try {
       final m = jsonDecode(raw) as Map<String, dynamic>;
       _letter = m['letter'] as String?;
+      _inst = m['inst'] as String?;
       _shop = m['shop'] as String?;
       _ready = m['ready'] == true;
       _cursor = m['cursor'] as String? ?? '';
@@ -111,6 +115,7 @@ class SyncEngine extends ChangeNotifier {
         _stateKey,
         jsonEncode({
           'letter': _letter,
+          'inst': _inst,
           'shop': _shop,
           'ready': _ready,
           'cursor': _cursor,
@@ -216,7 +221,7 @@ class SyncEngine extends ChangeNotifier {
   // ---------- بناء الطلبات ----------
   static const Map<String, dynamic> _stamp = {'fieldPath': 'updatedAt', 'setToServerValue': 'REQUEST_TIME'};
 
-  String _newOpId() => '${_letter ?? 'X'}-${DateTime.now().millisecondsSinceEpoch}-${Random().nextInt(1 << 30).toRadixString(36)}';
+  String _newOpId() => '${_letter ?? 'X'}-$_instId-${DateTime.now().millisecondsSinceEpoch}-${Random().nextInt(1 << 30).toRadixString(36)}';
 
   Map<String, dynamic>? _writeFor(SyncChange c, String uid) {
     final name = '$_root/shops/$_shop/${c.collection.name}/${c.id}';
@@ -440,6 +445,14 @@ class SyncEngine extends ChangeNotifier {
 
   double _round3(double v) => (v * 1000).round() / 1000;
 
+  /// العملية دي طلعت من التثبيت ده؟ (حرف الجهاز بقى مرتبط بالمستخدم، فممكن أكتر من متصفح يشاركوا نفس الحرف،
+  /// فبنفرّق بهوية التثبيت. العمليات القديمة (من غير هوية) كان حرفها لجهاز واحد بس.)
+  bool _isOwnOp(String opId, Map<String, dynamic> f) {
+    final parts = opId.split('-');
+    if (parts.length >= 4 && parts[1].startsWith('i')) return parts[1] == _inst;
+    return f['device'] == _letter;
+  }
+
   Future<void> _pull() async {
     final c = DateTime.tryParse(_cursor);
     var after = c == null ? DateTime.utc(1970) : c.subtract(const Duration(seconds: 3));
@@ -457,7 +470,7 @@ class SyncEngine extends ChangeNotifier {
         if (at != null && (last == null || at.isAfter(last))) last = at;
         if (_seen.contains(opId) || newSeen.contains(opId)) continue;
         newSeen.add(opId);
-        if (f['device'] == _letter) continue; // عملياتنا إحنا
+        if (_isOwnOp(opId, f)) continue; // عملياتنا إحنا
         for (final p in (f['paths'] as List? ?? const [])) {
           fetch.add('$p');
         }
@@ -683,8 +696,27 @@ class SyncEngine extends ChangeNotifier {
     }
   }
 
-  /// بيحجز حرف جهاز فاضي (A، B، C...) تلقائياً.
+  /// الحرف المحجوز قبل كده للمستخدم ده (لو ليه أكتر من حرف بنرجّع الأقل).
+  Future<String?> _ownLetter(String shop, String uid) async {
+    if (uid.isEmpty) return null;
+    final r = await _auth.fsRequest('GET', '/shops/$shop/devices?pageSize=50');
+    String? best;
+    if (r is Map) {
+      for (final doc in (r['documents'] as List? ?? const [])) {
+        final m = doc as Map;
+        final f = decodeFields((m['fields'] as Map?) ?? const {});
+        if (f['uid'] != uid) continue;
+        final l = '${m['name']}'.split('/').last;
+        if (best == null || l.compareTo(best) < 0) best = l;
+      }
+    }
+    return best;
+  }
+
+  /// بيرجّع حرف المستخدم لو كان حاجزه قبل كده (من أي متصفح)، وإلا بيحجز حرف جديد فاضي (A، B، C...).
   Future<String> _claimFree(String shop, String uid) async {
+    final mine = await _ownLetter(shop, uid);
+    if (mine != null) return mine;
     final used = await usedLetters();
     for (final l in deviceLetters.split('')) {
       if (used.contains(l)) continue;
@@ -702,6 +734,7 @@ class SyncEngine extends ChangeNotifier {
     final uid = _auth.currentUid ?? '';
     try {
       _letter = await _claimFree(shop, uid);
+      _inst = _instId; // يتولّد ويتحفظ مع حالة المزامنة
       _outbox = [];
       _rejected = [];
       _seen = [];
