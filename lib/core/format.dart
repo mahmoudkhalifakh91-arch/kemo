@@ -1,16 +1,30 @@
 String num2(num v) => v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(2);
 String egp(num v) => '${num2(v)} ج.م';
 
-/// المخزون بالكيلو مكتوب كشكاير + فرط. مثال: "24 شيكارة + 35 كجم".
-String bagStockText(double kg, double bagWeight, {bool withTotal = false}) {
+/// المخزون بالكيلو مكتوب كعبوات + فرط. مثال: "24 شيكارة + 35 كجم" أو "12 علبة + 0.1 كجم".
+/// [bag] اسم العبوة (شيكارة للفحم، علبة للمعسل...).
+String bagStockText(double kg, double bagWeight, {bool withTotal = false, String bag = 'شيكارة'}) {
   final double w = bagWeight > 0 ? bagWeight : 50.0;
-  final double s = kg < 0 ? 0.0 : (kg * 100).round() / 100;
-  final int bags = (s / w).floor();
-  final double loose = ((s - bags * w) * 100).round() / 100;
+  final double s = kg < 0 ? 0.0 : (kg * 1000).round() / 1000;
+  final int bags = (s / w + 0.000001).floor();
+  final double loose = ((s - bags * w) * 1000).round() / 1000;
   final total = withTotal ? ' (${num2(s)} كجم)' : '';
-  if (bags > 0 && loose > 0) return '$bags شيكارة + ${num2(loose)} كجم$total';
-  if (bags > 0) return '$bags شيكارة$total';
+  if (bags > 0 && loose > 0.0005) return '$bags $bag + ${num2(loose)} كجم$total';
+  if (bags > 0) return '$bags $bag$total';
   return '${num2(loose)} كجم فرط';
+}
+
+/// جمع أسماء العبوات الشائعة (للعرض بس). أي اسم تاني بيرجع زي ما هو.
+String pluralOf(String name) {
+  const plurals = {
+    'شيكارة': 'شكائر',
+    'كرتونة': 'كراتين',
+    'علبة': 'علب',
+    'كيس': 'أكياس',
+    'باكو': 'باكوهات',
+    'قاروصة': 'قراريص',
+  };
+  return plurals[name.trim()] ?? name;
 }
 
 String arabicDigits(String s) => s.replaceAllMapped(

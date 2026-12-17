@@ -14,9 +14,11 @@ flutter --version
 
 flutter create . --platforms=web --project-name khalifa_pos
 cp -r platform_assets/web/. web/
-sed -i 's|<title>.*</title>|<title>HAZEM\&amp;KAREEM</title>|' web/index.html
+sed -i 's|<title>.*</title>|<title>العز للدخان</title>|' web/index.html
 sed -i 's|</head>|<script src="notify.js"></script></head>|' web/index.html
-sed -i 's|"name": "khalifa_pos"|"name": "HAZEM\&KAREEM"|; s|"short_name": "khalifa_pos"|"short_name": "HAZEM\&KAREEM"|' web/manifest.json
+sed -i 's|"name": "khalifa_pos"|"name": "العز للدخان"|; s|"short_name": "khalifa_pos"|"short_name": "العز للدخان"|' web/manifest.json
 
 flutter pub get
-flutter build web --release --no-web-resources-cdn
+# الافتراضي: نسخة أونلاين + أوفلاين (Firebase للدخول والمزامنة، وبتشتغل من غير نت بعد أول دخول).
+# لو عاوز نسخة أوفلاين بالكامل من غير Firebase حط متغيّر POS_OFFLINE=true في إعدادات Vercel.
+flutter build web --release --no-web-resources-cdn --dart-define=OFFLINE="${POS_OFFLINE:-false}"

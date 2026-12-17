@@ -12,6 +12,9 @@ class Breakpoints {
   /// من هنا شاشة البيع بتتقسم (المنتجات جنب السلة) بدل زرار السلة.
   static const double splitSales = 760;
 
+  /// من هنا شاشة البيع بتبقى 3 أقسام: فاتورة جديدة | بنود الفاتورة | الدفع.
+  static const double salesDesk = 900;
+
   /// من هنا القائمة الجانبية بتبقى ثابتة (ديسكتوب وتابلت أفقي).
   static const double desktop = 1024;
 

@@ -9,6 +9,8 @@ import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'bulk_dialog.dart';
+import 'sales_desk.dart';
+import 'unit_dialog.dart';
 import '../core/responsive.dart';
 
 class SalesScreen extends StatefulWidget {
@@ -22,6 +24,7 @@ class _SalesScreenState extends State<SalesScreen> {
   final _search = TextEditingController();
   final _focus = FocusNode();
   String? _category; // null = كل الأصناف
+  bool _desk = true; // التصميم ذو الثلاث أقسام على الشاشات العريضة
 
   @override
   void dispose() {
@@ -33,6 +36,8 @@ class _SalesScreenState extends State<SalesScreen> {
   void _add(Product p) {
     if (p.isBulk) {
       showBulkDialog(context, widget.store, p);
+    } else if (p.hasUnits) {
+      showUnitDialog(context, widget.store, p);
     } else {
       guard(context, () => widget.store.addToCart(p.id));
     }
@@ -42,9 +47,16 @@ class _SalesScreenState extends State<SalesScreen> {
   void _onSubmit(String value) {
     final code = value.trim();
     if (code.isEmpty) return;
-    final matches = widget.store.data.products.where((p) => p.barcode == code);
+    final matches = widget.store.data.products.where((p) => p.barcode == code || p.units.any((u) => u.barcode == code));
     if (matches.isNotEmpty) {
-      _add(matches.first);
+      final p = matches.first;
+      final hit = p.hasUnits ? p.sellUnits.where((u) => u.barcode == code && !u.isBase).firstOrNull : null;
+      if (hit != null) {
+        // باركود وحدة معيّنة (القاروصة مثلاً): تتضاف مباشرة
+        guard(context, () => widget.store.addUnitLine(p, hit, 1));
+      } else {
+        _add(p);
+      }
       _search.clear();
       setState(() {});
     }
@@ -226,7 +238,7 @@ class _SalesScreenState extends State<SalesScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'شيكارة: ${egp(p.bagPrice)}',
+                                      '${p.bagName}: ${egp(p.bagPrice)}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -243,7 +255,22 @@ class _SalesScreenState extends State<SalesScreen> {
                                     ),
                                   ],
                                 )
-                              : Text(
+                              : p.hasUnits
+                                  ? Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        for (final u in p.sellUnits.reversed.take(3))
+                                          Text(
+                                            '${u.name}: ${egp(u.price)}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: u.isBase
+                                                ? TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: scheme.primary)
+                                                : TextStyle(fontSize: 11.5, color: hint),
+                                          ),
+                                      ],
+                                    )
+                                  : Text(
                                   p.isMeter ? '${egp(p.sellPrice)} / متر' : (p.isKilo ? '${egp(p.sellPrice)} / كجم' : egp(p.sellPrice)),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -262,7 +289,7 @@ class _SalesScreenState extends State<SalesScreen> {
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Icon(
-                            p.isBulk ? Icons.scale : Icons.add_shopping_cart,
+                            p.isBulk ? Icons.scale : (p.hasUnits ? Icons.layers : Icons.add_shopping_cart),
                             size: 16,
                             color: scheme.onPrimary,
                           ),
@@ -381,6 +408,40 @@ class _SalesScreenState extends State<SalesScreen> {
     final store = widget.store;
     return LayoutBuilder(
       builder: (context, size) {
+        if (size.maxWidth >= Breakpoints.salesDesk) {
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                child: SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: true, label: Text('نموذج الفاتورة'), icon: Icon(Icons.receipt_long)),
+                    ButtonSegment(value: false, label: Text('شبكة المنتجات'), icon: Icon(Icons.grid_view)),
+                  ],
+                  selected: {_desk},
+                  onSelectionChanged: (v) => setState(() => _desk = v.first),
+                ),
+              ),
+              Expanded(
+                child: _desk
+                    ? SalesDesk(store: store)
+                    : Row(
+                        children: [
+                          Expanded(flex: 6, child: _products()),
+                          Expanded(
+                            flex: 5,
+                            child: Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: CartPanel(store: store, onCheckout: _checkout, onSaveOnly: _saveOnly, onPreview: _preview),
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ],
+          );
+        }
         if (size.maxWidth >= Breakpoints.splitSales) {
           return Row(
             children: [
@@ -496,13 +557,15 @@ class CartPanel extends StatefulWidget {
 }
 
 class _CartPanelState extends State<CartPanel> {
+  static const _payMethods = ['نقدي', 'فيزا', 'تحويل بنكي', 'محفظة إلكترونية'];
+
   final _discount = TextEditingController();
   final _paid = TextEditingController();
   final _name = TextEditingController();
   final _phone = TextEditingController();
   final _note = TextEditingController();
   final _nameFocus = FocusNode();
-  static const _payMethods = ['نقدي', 'فيزا', 'تحويل بنكي', 'محفظة إلكترونية'];
+  Customer? _selectedCustomer;
   bool _credit = false; // نوع البيع: كاش / آجل
   String _payMethod = _payMethods.first;
   bool _hadItems = false;
@@ -518,18 +581,25 @@ class _CartPanelState extends State<CartPanel> {
     super.dispose();
   }
 
+  /// العميل مربوط بس لو النص في الخانة لسه مطابق للي اخترناه؛ لو اتعدّل بيبقى عميل نقدي/جديد.
+  int? get _customerId {
+    final c = _selectedCustomer;
+    return (c != null && c.name == _name.text.trim()) ? c.id : null;
+  }
+
   void _clearForm() {
     _discount.clear();
     _paid.clear();
     _name.clear();
     _phone.clear();
     _note.clear();
+    _selectedCustomer = null;
     _credit = false;
     _payMethod = _payMethods.first;
   }
 
   Future<void> _editQuantity(CartLine l, Product p) async {
-    final unit = p.labelFor(l.soldAs);
+    final unit = l.label(p);
     final c = TextEditingController(text: num2(l.quantity));
     final value = await showDialog<String>(
       context: context,
@@ -562,7 +632,7 @@ class _CartPanelState extends State<CartPanel> {
   Widget _cartLine(CartLine l, Product p, Color border) {
     final store = widget.store;
     final hint = Theme.of(context).hintColor;
-    final unit = p.labelFor(l.soldAs);
+    final unit = l.label(p);
     final step = (l.soldAs == soldKilo || l.soldAs == soldMeter) ? 0.5 : 1.0;
     final bag = l.soldAs == soldBag;
     return Container(
@@ -586,7 +656,7 @@ class _CartPanelState extends State<CartPanel> {
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     Text(
-                      '${egp(l.unitPrice)} / $unit${bag ? ' (${num2(l.bagWeightKg)} كجم)' : ''}',
+                      '${egp(l.unitPrice)} / $unit${bag ? ' (${num2(l.bagWeightKg)} كجم)' : ''}${l.soldAs == soldPack ? ' (${num2(l.factor)} ${p.unitName})' : ''}',
                       style: TextStyle(fontSize: 11.5, color: hint),
                     ),
                     if (l.note.isNotEmpty)
@@ -604,6 +674,28 @@ class _CartPanelState extends State<CartPanel> {
               ),
             ],
           ),
+          if (p.hasUnits) ...[
+            const SizedBox(height: 6),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final u in p.sellUnits.reversed)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 6),
+                      child: ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('${u.name} • ${egp(u.price)}', style: const TextStyle(fontSize: 12)),
+                        selected: (l.stockFactor - u.factor).abs() < 0.0001,
+                        onSelected: (l.stockFactor - u.factor).abs() < 0.0001
+                            ? null
+                            : (_) => guard(context, () => store.changeLineUnit(l.id, u)),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 6),
           Row(
             children: [
@@ -692,16 +784,13 @@ class _CartPanelState extends State<CartPanel> {
 
     final discount = _discount.text.trim().isEmpty ? 0.0 : parseNum(_discount.text);
     final valid = discount != null && discount >= 0 && discount <= store.cartTotal;
-    final net = money(store.cartTotal - (valid ? discount : 0));
-    // دين سابق على العميل المكتوب اسمه/هاتفه، والفايض اللي هيتحصّل منه تلقائي.
-    final typed = store.data.findCustomer(_name.text, _phone.text);
-    final prevDebt = typed == null ? 0.0 : store.data.customerDebt(typed.id);
-    final typedPaid = parseNum(_paid.text);
-    final paidNow = _paid.text.trim().isEmpty ? (_credit ? 0.0 : net) : (typedPaid ?? 0);
-    final collected = (paidNow > net + 0.004 && prevDebt > 0.004)
-        ? money((paidNow - net) > prevDebt ? prevDebt : paidNow - net)
-        : 0.0;
+    final disc = valid ? discount : 0.0;
+    final net = money(store.cartTotal - disc);
+    final custId = _customerId;
+    final prevDebt = custId == null ? 0.0 : store.data.customerDebt(custId);
     final finalTotal = money(net + prevDebt);
+    final typed = parseNum(_paid.text);
+    final paidNow = _paid.text.trim().isEmpty ? (_credit ? 0.0 : net) : (typed ?? 0);
     final remaining = money(finalTotal - paidNow);
 
     Widget line(String label, String value, {Color? color, double size = 14}) => Row(
@@ -719,6 +808,37 @@ class _CartPanelState extends State<CartPanel> {
           ],
         );
 
+    // بيجهّز بيانات الفاتورة (زي نموذج الفاتورة)، أو بيرجّع null (مع رسالة) لو فيه حاجة ناقصة
+    ({double d, double? paidV})? args() {
+      final typedV = _paid.text.trim().isEmpty ? null : parseNum(_paid.text);
+      if (_paid.text.trim().isNotEmpty && typedV == null) {
+        toast(context, 'المبلغ المدفوع غير صحيح', error: true);
+        return null;
+      }
+      // آجل: اللي اتدفع بس (أو صفر)، كاش: فاضي = دفع كامل
+      final p = _credit ? (typedV ?? 0) : typedV;
+      // دفع كامل بالظبط = null. لو دفع أكتر من الصافي نسيبه علشان الفايض يتحصّل من الدين السابق.
+      final paidV = (p != null && p >= net && p <= net + 0.004) ? null : p;
+      final owes = paidV != null && paidV < net - 0.004;
+      if (owes && _customerId == null && _name.text.trim().isEmpty && _phone.text.trim().isEmpty) {
+        toast(context, 'ادخل اسم العميل أو رقم هاتفه للبيع بالأجل', error: true);
+        return null;
+      }
+      return (d: disc, paidV: paidV);
+    }
+
+    // [fn] بتتنادى بعد تجهيز البيانات؛ ولو كانت تسجيل فعلي بنفضّي الخانات بعدها
+    void run(void Function(double, int?, String, String, double?, String, String) fn, {bool reset = false}) {
+      final a = args();
+      if (a == null) return;
+      final id = _customerId;
+      final name = id == null ? _name.text.trim() : '';
+      final phone = id == null ? _phone.text.trim() : '';
+      final pm = _payMethod, nt = _note.text;
+      if (reset) setState(_clearForm);
+      fn(a.d, id, name, phone, a.paidV, pm, nt);
+    }
+
     // كل المحتوى في قائمة واحدة علشان يشتغل على الشاشات الصغيرة ومع ظهور الكيبورد
     return shell(
       ListView(
@@ -727,80 +847,83 @@ class _CartPanelState extends State<CartPanel> {
           for (final l in store.cart.toList())
             if (store.data.product(l.productId) case final Product p) _cartLine(l, p, border),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: RawAutocomplete<Customer>(
-                  textEditingController: _name,
-                  focusNode: _nameFocus,
-                  displayStringForOption: (c) => c.name,
-                  optionsBuilder: (v) {
-                    final q = v.text.trim();
-                    if (q.isEmpty) return const Iterable<Customer>.empty();
-                    return store.data.customers
-                        .where((c) => c.name.contains(q) || (c.phone.isNotEmpty && c.phone.contains(q)))
-                        .take(6);
-                  },
-                  onSelected: (c) => setState(() {
-                    _name.text = c.name;
-                    _phone.text = c.phone;
-                  }),
-                  fieldViewBuilder: (context, controller, focusNode, onSubmit) => TextField(
-                    controller: controller,
-                    focusNode: focusNode,
-                    textInputAction: TextInputAction.next,
-                    onChanged: (_) => setState(() {}),
-                    onSubmitted: (_) => onSubmit(),
-                    decoration: InputDecoration(
-                      labelText: 'اسم العميل (اختياري)',
-                      helperText: controller.text.trim().isNotEmpty && typed == null && _phone.text.trim().isEmpty
-                          ? 'عميل جديد — هيتضاف تلقائي عند الحفظ'
-                          : null,
-                      helperStyle: TextStyle(color: Colors.green.shade700, fontSize: 11),
-                    ),
-                  ),
-                  optionsViewBuilder: (context, onSelected, options) => Align(
-                    alignment: AlignmentDirectional.topStart,
-                    child: Material(
-                      elevation: 4,
-                      borderRadius: BorderRadius.circular(8),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 280, maxHeight: 240),
-                        child: ListView(
-                          padding: EdgeInsets.zero,
-                          shrinkWrap: true,
-                          children: [
-                            for (final c in options)
-                              ListTile(
-                                dense: true,
-                                title: Text(c.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                                subtitle: c.phone.isEmpty ? null : Text(c.phone),
-                                trailing: store.data.customerDebt(c.id) > 0.004
-                                    ? Text(
-                                        'عليه ${egp(store.data.customerDebt(c.id))}',
-                                        style: TextStyle(fontSize: 11, color: Brand.gold700, fontWeight: FontWeight.w700),
-                                      )
-                                    : null,
-                                onTap: () => onSelected(c),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
+          Autocomplete<Customer>(
+            textEditingController: _name,
+            focusNode: _nameFocus,
+            displayStringForOption: (c) => c.name,
+            optionsBuilder: (v) {
+              final q = v.text.trim().toLowerCase();
+              if (q.isEmpty) return const Iterable<Customer>.empty();
+              return store.data.customers.where((c) => c.name.toLowerCase().contains(q) || c.phone.contains(q)).take(20);
+            },
+            onSelected: (c) => setState(() {
+              _selectedCustomer = c;
+              _phone.text = c.phone;
+            }),
+            fieldViewBuilder: (context, controller, focusNode, onSubmit) => TextField(
+              controller: controller,
+              focusNode: focusNode,
+              textInputAction: TextInputAction.next,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: 'العميل',
+                hintText: 'اسم العميل أو الهاتف — لو جديد هيضاف تلقائي',
+                prefixIcon: Icon(Icons.person_search, size: 20),
+              ),
+            ),
+            optionsViewBuilder: (context, onSelected, options) => Align(
+              alignment: AlignmentDirectional.topStart,
+              child: Material(
+                elevation: 4,
+                borderRadius: BorderRadius.circular(10),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 230, maxWidth: 340),
+                  child: ListView(
+                    padding: EdgeInsets.zero,
+                    shrinkWrap: true,
+                    children: [
+                      for (final c in options)
+                        Builder(builder: (_) {
+                          final debt = store.data.customerDebt(c.id);
+                          return ListTile(
+                            dense: true,
+                            title: Text(c.name),
+                            subtitle: c.phone.isEmpty ? null : Text(c.phone),
+                            trailing: debt > 0.004
+                                ? Text(egp(debt), style: const TextStyle(color: Brand.gold700, fontWeight: FontWeight.w700))
+                                : null,
+                            onTap: () => onSelected(c),
+                          );
+                        }),
+                    ],
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextField(
-                  controller: _phone,
-                  keyboardType: TextInputType.phone,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(labelText: 'رقم الهاتف (اختياري)'),
-                ),
-              ),
-            ],
+            ),
           ),
+          if (custId != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                prevDebt > 0.004 ? 'عميل محدد — عليه دين سابق ${egp(prevDebt)}' : 'عميل محدد — مفيش عليه دين',
+                style: TextStyle(fontSize: 11.5, color: prevDebt > 0.004 ? Brand.gold700 : Colors.green.shade700),
+              ),
+            )
+          else if (_name.text.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('مفيش عميل بالاسم ده — هيضاف كعميل جديد',
+                  style: TextStyle(fontSize: 11.5, color: Theme.of(context).hintColor)),
+            ),
+          if (custId == null) ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(labelText: 'رقم الهاتف (اختياري)'),
+            ),
+          ],
           const SizedBox(height: 8),
           Row(
             children: [
@@ -865,11 +988,11 @@ class _CartPanelState extends State<CartPanel> {
           line('عدد الأصناف:', '${store.cart.length}', size: 13),
           line('إجمالي الكمية:', num2(store.cart.fold<double>(0, (a, l) => a + l.quantity)), size: 13),
           line('ديون سابقة:', egp(prevDebt), color: prevDebt > 0 ? Brand.gold700 : null, size: 13),
-          if (collected > 0.004)
+          if (prevDebt > 0.004 && paidNow > net + 0.004)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
-                'الفايض عن قيمة الفاتورة (${egp(collected)}) هيتحصّل تلقائي من الدين السابق.',
+                'الفايض عن قيمة الفاتورة (${egp(money((paidNow - net).clamp(0, prevDebt)))}) هيتحصّل تلقائي من الدين السابق.',
                 style: const TextStyle(fontSize: 11.5, color: Brand.gold700),
               ),
             ),
@@ -909,85 +1032,42 @@ class _CartPanelState extends State<CartPanel> {
           if (store.user?.isManager ?? false)
             line(
               'الربح المتوقع:',
-              egp(money(store.cartProfit - (valid ? discount : 0))),
+              egp(money(store.cartProfit - disc)),
               color: Colors.green.shade700,
             ),
           const SizedBox(height: 12),
-          Builder(builder: (context) {
-            // بيجهّز بيانات الفاتورة، أو بيرجّع null (مع رسالة) لو فيه حاجة ناقصة
-            ({double d, String n, String ph, double? paidV, String pm, String nt})? args() {
-              final n = _name.text.trim(), ph = _phone.text.trim();
-              final typedV = _paid.text.trim().isEmpty ? null : parseNum(_paid.text);
-              if (_paid.text.trim().isNotEmpty && typedV == null) {
-                toast(context, 'المبلغ المدفوع غير صحيح', error: true);
-                return null;
-              }
-              // آجل: اللي اتدفع بس (أو صفر)، كاش: فاضي = دفع كامل
-              final p = _credit ? (typedV ?? 0) : typedV;
-              // دفع كامل بالظبط = null. لو دفع أكتر نسيبه علشان الفايض يتحصّل من الدين السابق.
-              final paidV = (p != null && p >= net && p <= net + 0.004) ? null : p;
-              // دفع أقل من الإجمالي = بيع بالأجل، ولازم نعرف العميل علشان الدين
-              if (paidV != null && paidV < net - 0.004 && n.isEmpty && ph.isEmpty) {
-                toast(context, 'ادخل اسم العميل أو رقم هاتفه للبيع بالأجل', error: true);
-                return null;
-              }
-              return (d: discount ?? 0.0, n: n, ph: ph, paidV: paidV, pm: _payMethod, nt: _note.text);
-            }
-
-            void clear() => setState(_clearForm);
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-                  icon: const Icon(Icons.visibility_outlined, color: Brand.gold300),
-                  onPressed: valid
-                      ? () {
-                          final a = args();
-                          if (a != null) widget.onPreview(a.d, null, a.n, a.ph, a.paidV, a.pm, a.nt);
-                        }
-                      : null,
-                  label: const Text('معاينة الفاتورة', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                        icon: const Icon(Icons.print, size: 18),
-                        onPressed: valid
-                            ? () {
-                                final a = args();
-                                if (a == null) return;
-                                clear();
-                                widget.onCheckout(a.d, null, a.n, a.ph, a.paidV, a.pm, a.nt);
-                              }
-                            : null,
-                        label: const FittedBox(fit: BoxFit.scaleDown, child: Text('طباعة')),
-                      ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                icon: const Icon(Icons.visibility_outlined, color: Brand.gold300),
+                onPressed: valid ? () => run(widget.onPreview) : null,
+                label: const Text('معاينة الفاتورة', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                      icon: const Icon(Icons.print, size: 18),
+                      onPressed: valid ? () => run(widget.onCheckout, reset: true) : null,
+                      label: const FittedBox(fit: BoxFit.scaleDown, child: Text('طباعة')),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton(
-                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                        onPressed: valid
-                            ? () {
-                                final a = args();
-                                if (a == null) return;
-                                clear();
-                                widget.onSaveOnly(a.d, null, a.n, a.ph, a.paidV, a.pm, a.nt);
-                              }
-                            : null,
-                        child: const FittedBox(fit: BoxFit.scaleDown, child: Text('حفظ بدون طباعة')),
-                      ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                      onPressed: valid ? () => run(widget.onSaveOnly, reset: true) : null,
+                      child: const FittedBox(fit: BoxFit.scaleDown, child: Text('حفظ بدون طباعة')),
                     ),
-                  ],
-                ),
-              ],
-            );
-          }),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ],
       ),
     );

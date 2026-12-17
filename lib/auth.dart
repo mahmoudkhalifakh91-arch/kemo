@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:math';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -10,6 +12,7 @@ import 'core/pos_data.dart' show PosException;
 
 const _profileKey = 'khalifa_auth_profile_v1';
 const _sessionKey = 'khalifa_fb_session_v1';
+const _credKey = 'khalifa_cred_cache_v1'; // نسخة محلية للدخول وإنت أوفلاين (هاش كلمة المرور بس)
 const _timeout = Duration(seconds: 20);
 const _fs = 'https://firestore.googleapis.com/v1/projects/$firebaseProjectId/databases/(default)/documents';
 
@@ -172,6 +175,7 @@ class AuthService {
       return next.idToken;
     } on _FbError catch (e) {
       if (e.status == 400 || e.status == 401) {
+        await _dropCred(s.email);
         await _saveSession(null);
         throw const _NoSession();
       }
@@ -465,6 +469,12 @@ class AuthService {
         'returnSecureToken': true,
       });
       await _saveSession(_Session.fromAuth({...r, 'localId': r['localId'] ?? s.uid}, s.email));
+      final rawProfile = _prefs.getString(_profileKey);
+      if (rawProfile != null) {
+        try {
+          await _cacheCred(s.email, next, (jsonDecode(rawProfile) as Map).cast<String, dynamic>());
+        } catch (_) {}
+      }
     } on _FbError catch (e) {
       switch (e.code) {
         case 'INVALID_LOGIN_CREDENTIALS':
@@ -479,6 +489,74 @@ class AuthService {
       throw PosException('تعذّر الاتصال بالإنترنت');
     }
   }
+
+  // ---------- الدخول من غير نت (بعد ما تكون دخلت على الجهاز ده أونلاين قبل كده) ----------
+
+  static String _ck(String email) => email.trim().toLowerCase();
+
+  static String _credHash(String salt, String password) => sha256.convert(utf8.encode('$salt:$password')).toString();
+
+  Map<String, dynamic> _creds() {
+    final raw = _prefs.getString(_credKey);
+    if (raw == null) return {};
+    try {
+      return (jsonDecode(raw) as Map).cast<String, dynamic>();
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// بعد كل دخول ناجح أونلاين: نحفظ هاش كلمة المرور (مش الكلمة نفسها) وبيانات الحساب والجلسة،
+  /// علشان لو عملت خروج ودخول تاني والنت فاصل تعرف تدخل.
+  Future<void> _cacheCred(String email, String password, Map<String, dynamic> profile) async {
+    final s = _session;
+    if (s == null) return;
+    final r = Random.secure();
+    final salt = base64UrlEncode(List<int>.generate(16, (_) => r.nextInt(256)));
+    final all = _creds();
+    all[_ck(email)] = {
+      'salt': salt,
+      'hash': _credHash(salt, password),
+      'profile': {...profile, 'uid': s.uid},
+      'session': s.toJson(),
+    };
+    await _prefs.setString(_credKey, jsonEncode(all));
+  }
+
+  Future<void> _dropCred(String email) async {
+    final all = _creds();
+    if (all.remove(_ck(email)) != null) await _prefs.setString(_credKey, jsonEncode(all));
+  }
+
+  /// دخول من غير نت: بنتأكد من كلمة المرور على النسخة المحلية، وبنرجّع الجلسة المحفوظة
+  /// (بتتجدد لوحدها لما النت يرجع، ولو الحساب اتوقف في الوقت ده المراجعة هتخرّجه).
+  Future<AppUser> _offlineSignIn(String email, String password) async {
+    final noCache = PosException('تعذّر الاتصال بالإنترنت. أول تسجيل دخول على الجهاز يحتاج نت');
+    final c = _creds()[_ck(email)];
+    if (c is! Map) throw noCache;
+    try {
+      if (_credHash('${c['salt']}', password) != c['hash']) throw PosException('بيانات الدخول غير صحيحة');
+      final session = _Session.decode(jsonEncode(c['session']));
+      if (session == null) throw noCache;
+      final profile = (c['profile'] as Map).cast<String, dynamic>();
+      await _saveSession(session);
+      await _prefs.setString(_profileKey, jsonEncode(profile));
+      return _toUser(profile);
+    } on PosException {
+      rethrow;
+    } catch (_) {
+      throw noCache;
+    }
+  }
+
+  // ---------- نسخة الأوفلاين (بتتعمل override في LocalAuthService) ----------
+
+  /// true = مفيش أي مستخدم لسه، ولازم يتعمل حساب المدير الأول.
+  bool get needsSetup => false;
+
+  /// إنشاء حساب المدير الأول (نسخة الأوفلاين بس).
+  Future<AppUser> setupManager(String username, String password) async =>
+      throw PosException('غير متاح في النسخة دي');
 
   // ---------- الجلسة ----------
 
@@ -520,19 +598,25 @@ class AuthService {
       final p = await _fetchProfile();
       if (p == null) {
         await signOut();
+        await _dropCred(email);
         throw PosException('الحساب مش مربوط بمحل، كلم المدير');
       }
       if (p['active'] != true) {
         await signOut();
+        await _dropCred(email);
         throw PosException('الحساب ده موقوف، كلم المدير');
       }
       await _prefs.setString(_profileKey, jsonEncode({...p, 'uid': _session!.uid}));
+      await _cacheCred(email, password, p);
       return _toUser(p);
     } on PosException {
       rethrow;
     } on _FbError catch (e) {
       final stored = _session != null; // الدخول نجح لكن قراءة الصف فشلت
       if (stored) await signOut();
+      if (e.code == 'INVALID_LOGIN_CREDENTIALS' || e.code == 'INVALID_PASSWORD' || e.code == 'EMAIL_NOT_FOUND') {
+        await _dropCred(email); // الباسورد اتغيّر أو الحساب اتشال: النسخة المحلية القديمة متنفعش
+      }
       switch (e.code) {
         case 'INVALID_LOGIN_CREDENTIALS':
         case 'INVALID_PASSWORD':
@@ -557,20 +641,25 @@ class AuthService {
     } on _NoSession {
       throw PosException('تعذّر تسجيل الدخول');
     } on _Offline {
-      throw PosException('تعذّر الاتصال بالإنترنت. أول تسجيل دخول على الجهاز يحتاج نت');
+      return _offlineSignIn(email, password);
     }
   }
 
   /// مراجعة الحساب مع السيرفر (لو فيه نت). null = مفيش تغيير أو مفيش اتصال.
   /// بيرجّع [revoked] = true لو الحساب اتوقف أو اتشال.
   Future<({AppUser? user, bool revoked})> verify() async {
-    if (_session == null) return (user: null, revoked: true);
+    final s = _session;
+    if (s == null) return (user: null, revoked: true);
     try {
       final p = await _fetchProfile();
-      if (p == null || p['active'] != true) return (user: null, revoked: true);
+      if (p == null || p['active'] != true) {
+        await _dropCred(s.email);
+        return (user: null, revoked: true);
+      }
       await _prefs.setString(_profileKey, jsonEncode({...p, 'uid': _session!.uid}));
       return (user: _toUser(p), revoked: false);
     } on _NoSession {
+      await _dropCred(s.email);
       return (user: null, revoked: true);
     } catch (_) {
       return (user: null, revoked: false); // مفيش نت: كمّل بالنسخة المحفوظة
@@ -578,6 +667,16 @@ class AuthService {
   }
 
   Future<void> signOut() async {
+    final s = _session;
+    if (s != null) {
+      // نحدّث الجلسة في النسخة المحلية علشان الدخول الجاي (حتى من غير نت) يكمّل المزامنة
+      final all = _creds();
+      final e = all[_ck(s.email)];
+      if (e is Map) {
+        all[_ck(s.email)] = {...e, 'session': s.toJson()};
+        await _prefs.setString(_credKey, jsonEncode(all));
+      }
+    }
     await _prefs.remove(_profileKey);
     await _saveSession(null);
   }

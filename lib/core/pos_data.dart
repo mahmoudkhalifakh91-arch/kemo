@@ -31,6 +31,9 @@ class PosData {
   /// اسم المستخدم الحالي (بيتحدد من store) علشان سجل النشاط.
   String actor = '';
 
+  /// المستخدم الحالي مدير؟ (الـ store بيظبطها قبل كل عملية). الافتراضي true للاستخدام المباشر والاختبارات.
+  bool actorIsManager = true;
+
   PosData({
     List<Product>? products,
     List<Sale>? sales,
@@ -204,8 +207,6 @@ class PosData {
     return n;
   }
 
-  static String monthKey(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
-
   int newId() => nextId++;
 
   /// تسجيل نشاط (آخر 500 عملية بس).
@@ -243,13 +244,39 @@ class PosData {
       throw PosException('الحد الأقصى لازم يكون أكبر من الحد الأدنى');
     }
     if (p.isBulk) {
-      if (p.bagWeightKg <= 0) throw PosException('وزن الشيكارة لازم يكون أكبر من صفر');
-      if (p.bagPrice <= 0 || p.sellPrice <= 0) throw PosException('ادخل سعر الشيكارة وسعر الكيلو');
+      if (p.bagWeightKg <= 0) throw PosException('وزن ال${p.bagName} لازم يكون أكبر من صفر');
+      if (p.bagPrice <= 0 || p.sellPrice <= 0) throw PosException('ادخل سعر ال${p.bagName} وسعر الكيلو');
     } else if (!p.isMeter && !p.isKilo && p.stock != p.stock.roundToDouble()) {
       throw PosException('كمية القطع لازم تكون رقم صحيح');
     }
-    if (p.barcode.isNotEmpty && products.any((x) => x.id != p.id && x.barcode == p.barcode)) {
-      throw PosException('الباركود مستخدم لمنتج آخر');
+    if (p.units.isNotEmpty) {
+      if (p.sellMode != modeUnit) throw PosException('الوحدات المتعددة للبيع بالقطعة فقط');
+      final names = <String>{p.unitName.trim()};
+      final factors = <double>{1};
+      var prev = 1.0;
+      for (final u in p.units) {
+        final n = u.name.trim();
+        if (n.isEmpty) throw PosException('ادخل اسم كل وحدة');
+        if (!u.factor.isFinite || u.factor <= 1 || u.factor != u.factor.roundToDouble()) {
+          throw PosException('عدد الوحدات الأساسية في \"$n\" لازم يكون رقم صحيح أكبر من 1');
+        }
+        if (u.factor <= prev) throw PosException('رتّب الوحدات من الأصغر للأكبر (\"$n\" لازم تكون أكبر من اللي قبلها)');
+        if (u.price <= 0 || !u.price.isFinite) throw PosException('ادخل سعر بيع \"$n\"');
+        if (!names.add(n)) throw PosException('اسم الوحدة \"$n\" مكرر');
+        if (!factors.add(u.factor)) throw PosException('وحدتين بنفس الحجم');
+        prev = u.factor;
+      }
+    }
+    final codes = <String>[
+      if (p.barcode.isNotEmpty) p.barcode,
+      for (final u in p.units)
+        if (u.barcode.isNotEmpty) u.barcode,
+    ];
+    if (codes.toSet().length != codes.length) throw PosException('الباركود مكرر في نفس المنتج');
+    for (final c in codes) {
+      if (products.any((x) => x.id != p.id && (x.barcode == c || x.units.any((u) => u.barcode == c)))) {
+        throw PosException('الباركود مستخدم لمنتج آخر');
+      }
     }
     final i = products.indexWhere((x) => x.id == p.id);
     if (i >= 0) {
@@ -289,8 +316,9 @@ class PosData {
           sellPrice: l.unitPrice,
           buyPrice: l.unitCost,
           soldAs: l.soldAs,
-          unitLabel: p.labelFor(l.soldAs),
+          unitLabel: l.label(p),
           bagWeightKg: l.bagWeightKg,
+          factor: l.factor,
           note: l.note,
           partNo: p.partNo,
           warrantyDays: p.warrantyDays,
@@ -298,15 +326,6 @@ class PosData {
       );
     }
     return items;
-  }
-
-  /// العميل المطابق للاسم/الهاتف المكتوبين (بالهاتف أولاً ثم بالاسم) من غير ما يضيف حاجة.
-  Customer? findCustomer(String name, String phone) {
-    final n = name.trim(), p = phone.trim();
-    Customer? found;
-    if (p.isNotEmpty) found = customers.where((c) => c.phone == p).firstOrNull;
-    found ??= n.isEmpty ? null : customers.where((c) => c.name == n && (p.isEmpty || c.phone.isEmpty)).firstOrNull;
-    return found;
   }
 
   /// فاتورة مؤقتة للمعاينة قبل الحفظ: نفس شروط البيع بالظبط، لكن مفيش حاجة بتتغيّر
@@ -329,8 +348,6 @@ class PosData {
     for (final c in customers) {
       if (c.id == customerId) found = c;
     }
-    // نفس ربط العميل اللي بيحصل وقت الحفظ (بالهاتف ثم الاسم)، عشان المعاينة تعرض ديونه السابقة صح.
-    found ??= findCustomer(customerName, customerPhone);
     final name = customerName.trim();
     final phone = customerPhone.trim();
     final net = money(items.fold<double>(0, (a, i) => a + i.lineTotal) - discount);
@@ -339,21 +356,17 @@ class PosData {
       throw PosException('ادخل اسم العميل أو رقم هاتفه للبيع بالأجل');
     }
     if (paid != null && (!paid.isFinite || paid < 0)) throw PosException('المبلغ المدفوع غير صحيح');
+    var overpayApplied = 0.0;
     if (isCredit) {
       var match = found;
       if (match == null && phone.isNotEmpty) match = customers.where((c) => c.phone == phone).firstOrNull;
       match ??= name.isEmpty ? null : customers.where((c) => c.name == name && (phone.isEmpty || c.phone.isEmpty)).firstOrNull;
       _checkCreditLimit(match, net - paid!);
-    }
-    // فايض المدفوع هيتحصّل تلقائي من أي دين سابق على نفس العميل (للعرض بس هنا، الفاتورة لسه معاينة).
-    var overpayApplied = 0.0;
-    if (!isCredit && paid != null && paid > net + 0.004) {
-      final match = found ?? findCustomer(name, phone);
-      if (match != null) {
-        final overpaid = money(paid - net);
-        final priorDebt = customerDebt(match.id);
-        overpayApplied = overpaid > priorDebt ? priorDebt : overpaid;
-      }
+    } else if (found != null && paid != null && paid > net + 0.004) {
+      // فايض المدفوع هيتحصّل تلقائي من أي دين سابق على نفس العميل (للعرض بس هنا، الفاتورة لسه معاينة).
+      final overpaid = money(paid - net);
+      final priorDebt = customerDebt(found.id);
+      overpayApplied = overpaid > priorDebt ? priorDebt : overpaid;
     }
     return Sale(
       number: nextInvoice,
@@ -442,17 +455,50 @@ class PosData {
     }
     sales.insert(0, sale);
     if (sale.isCredit) addLog('بيع بالأجل', 'فاتورة ${sale.number} - ${sale.customerName} - الباقي ${sale.due}');
+    if (overpayApplied > 0.004 && found != null) {
+      payments.insert(
+        0,
+        Payment(
+          id: newId(),
+          customerId: found.id,
+          amount: money(overpayApplied),
+          date: sale.date,
+          note: 'فائض سداد تلقائي من فاتورة ${sale.number}',
+          cashier: cashier,
+        ),
+      );
+      addLog('تحصيل فائض سداد تلقائي', '${found.name}: ${money(overpayApplied)} (فاتورة ${sale.number})');
+    }
     return sale;
   }
 
+  /// المدير بس: يفتح تعديل فاتورة معينة للموظف (مرة واحدة).
+  void openSaleEdit(int number) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يفتح تعديل الفاتورة');
+    final i = sales.indexWhere((s) => s.number == number);
+    if (i < 0) throw PosException('الفاتورة غير موجودة');
+    if (returns.any((r) => r.saleNumber == number)) throw PosException('الفاتورة عليها مرتجعات، لا يمكن تعديلها');
+    sales[i] = sales[i].withEditOpen(true, by: actor);
+    addLog('فتح تعديل فاتورة', 'فاتورة $number');
+  }
+
+  /// المدير بس: يقفل التعديل اللي كان فاتحه على الفاتورة.
+  void closeSaleEdit(int number) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يقفل تعديل الفاتورة');
+    final i = sales.indexWhere((s) => s.number == number);
+    if (i < 0) return;
+    sales[i] = sales[i].withEditOpen(false);
+    addLog('قفل تعديل فاتورة', 'فاتورة $number');
+  }
+
   /// [quantities] بنفس ترتيب بنود الفاتورة، و 0 معناها حذف البند.
-  /// [byManager] = false للموظف: مسموح بس لو المدير فتح تعديل الفاتورة دي، وبيتقفل بعد الحفظ.
-  Sale editSale(int number, List<double> quantities, double discount, {bool byManager = true}) {
+  /// المدير يعدّل أي فاتورة. الموظف مايقدرش إلا لو المدير فتح له التعديل على الفاتورة دي (مرة واحدة).
+  Sale editSale(int number, List<double> quantities, double discount) {
     final i = sales.indexWhere((s) => s.number == number);
     if (i < 0) throw PosException('الفاتورة غير موجودة');
     final old = sales[i];
-    if (!byManager && !old.editOpen) {
-      throw PosException('تعديل الفواتير للمدير بس. اطلب منه يفتح لك التعديل على الفاتورة دي');
+    if (!actorIsManager && !old.editOpen) {
+      throw PosException('تعديل الفاتورة للمدير بس. اطلب من المدير يفتح لك التعديل على الفاتورة دي');
     }
     if (returns.any((r) => r.saleNumber == number)) throw PosException('الفاتورة عليها مرتجعات، لا يمكن تعديلها');
     if (quantities.length != old.items.length) throw PosException('بيانات غير متطابقة');
@@ -462,10 +508,10 @@ class PosData {
       final it = old.items[k];
       final q = money(quantities[k]);
       if (q < 0) throw PosException('الكمية لا يمكن أن تكون سالبة');
-      if ((it.soldAs == soldUnit || it.soldAs == soldBag) && q != q.roundToDouble()) {
+      if (!it.quantityOk(q)) {
         throw PosException('الكمية لازم تكون رقم صحيح في "${it.name}"');
       }
-      final factor = it.soldAs == soldBag ? it.bagWeightKg : 1.0;
+      final factor = it.stockFactor;
       final extra = (q - it.quantity) * factor; // موجب = سحب إضافي من المخزن
       final left = (avail[it.productId] ?? 0) - extra;
       if (extra > 0 && left < -0.0001) {
@@ -478,7 +524,7 @@ class PosData {
     _checkDiscount(discount, items);
     for (var k = 0; k < old.items.length; k++) {
       final it = old.items[k];
-      final factor = it.soldAs == soldBag ? it.bagWeightKg : 1.0;
+      final factor = it.stockFactor;
       _adjustStock(it.productId, (it.quantity - money(quantities[k])) * factor);
     }
     final updated = Sale(
@@ -494,25 +540,18 @@ class PosData {
       note: old.note,
       paidAmount: old.paidAmount == null ? null : (old.paidAmount! > money(items.fold<double>(0, (a, x) => a + x.lineTotal) - discount) ? null : old.paidAmount),
       oldDebtCollected: old.oldDebtCollected,
-    );
+    ); // editOpen بيرجع false: الإذن بيتستخدم مرة واحدة
     sales[i] = updated;
-    addLog('تعديل فاتورة', 'فاتورة ${old.number}: ${old.total} → ${updated.total}');
+    final viaPermission = !actorIsManager ? ' (بإذن المدير ${old.editOpenBy})' : '';
+    addLog('تعديل فاتورة', 'فاتورة ${old.number}: ${old.total} → ${updated.total}$viaPermission');
     return updated;
   }
 
-  /// المدير بس (التحقق في الواجهة والقواعد): فتح/قفل تعديل فاتورة للموظفين.
-  void setSaleEditOpen(int number, bool open) {
-    final i = sales.indexWhere((s) => s.number == number);
-    if (i < 0) throw PosException('الفاتورة غير موجودة');
-    if (sales[i].editOpen == open) return;
-    sales[i] = sales[i].withEditOpen(open);
-    addLog(open ? 'فتح تعديل فاتورة' : 'قفل تعديل فاتورة', 'فاتورة $number');
-  }
-
-  /// حذف فاتورة. لو عليها مرتجعات بتتحذف معاها في نفس العملية:
+  /// حذف فاتورة (للمدير بس). لو عليها مرتجعات بتتحذف معاها في نفس العملية:
   /// - المخزون: بيرجع للمخزن اللي لسه مع العميل بس (المباع - المرتجع)، لأن المرتجع كان رجّع جزء قبل كده.
   /// - الفلوس: الفاتورة ومرتجعاتها بيتشالوا مع بعض، فدين العميل بيتحسب صح (دين الفاتورة - اللي نزل منه بالمرتجع).
   void deleteSale(int number) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يحذف الفاتورة');
     final i = sales.indexWhere((s) => s.number == number);
     if (i < 0) return;
     final gone = sales[i];
@@ -555,8 +594,8 @@ class PosData {
     double quantity,
     double price, {
     String unit = soldUnit,
+    double packFactor = 1,
     int? supplierId,
-    String supplierName = '',
     double? paid,
     DateTime? now,
   }) {
@@ -565,8 +604,18 @@ class PosData {
       throw PosException('ادخل بيانات صحيحة');
     }
     final String u;
+    var factor = 1.0;
+    var label = '';
     if (p.isBulk) {
       u = unit == soldBag ? soldBag : soldKilo;
+    } else if (unit == soldPack) {
+      // شراء بوحدة أكبر (علبة / قاروصة): لازم تكون من وحدات المنتج
+      final su = p.hasUnits ? p.sellUnitByFactor(packFactor) : null;
+      if (su == null || su.isBase) throw PosException('وحدة الشراء غير موجودة في المنتج');
+      if (quantity != quantity.roundToDouble()) throw PosException('كمية القطع لازم تكون رقم صحيح');
+      u = soldPack;
+      factor = su.factor;
+      label = su.name;
     } else {
       u = p.isMeter ? soldMeter : (p.isKilo ? soldKilo : soldUnit);
       if (!p.isMeter && !p.isKilo && quantity != quantity.roundToDouble()) {
@@ -576,28 +625,11 @@ class PosData {
     if (supplierId != null && !suppliers.any((x) => x.id == supplierId)) throw PosException('المورد غير موجود');
     if (paid != null && (!paid.isFinite || paid < 0)) throw PosException('المبلغ المدفوع غير صحيح');
     final totalCost = money(price * quantity);
-    final typedSupplier = supplierName.trim();
-    if (paid != null && paid < totalCost - 0.004 && supplierId == null && typedSupplier.isEmpty) {
+    if (paid != null && paid < totalCost - 0.004 && supplierId == null) {
       throw PosException('اختار المورد للشراء بالأجل');
     }
-    // المورد: المختار، أو المكتوب اسمه (لو موجود نستخدمه، ولو لأ نضيفه تلقائي).
-    Supplier? sup = supplierId == null ? null : suppliers.where((x) => x.id == supplierId).firstOrNull;
-    if (sup == null && typedSupplier.isNotEmpty) {
-      sup = findSupplier(typedSupplier);
-      if (sup == null) {
-        sup = Supplier(id: newId(), name: typedSupplier);
-        suppliers.insert(0, sup);
-      }
-    }
-    // فايض المدفوع عن قيمة المشتريات دي بيتسدّد تلقائي من أي دين سابق للمورد ده.
-    var overpayApplied = 0.0;
-    if (sup != null && paid != null && paid > totalCost + 0.004) {
-      final overpaid = money(paid - totalCost);
-      final priorDebt = supplierBalance(sup.id);
-      overpayApplied = overpaid > priorDebt ? priorDebt : overpaid;
-    }
-    final added = u == soldBag ? quantity * p.bagWeightKg : quantity;
-    final costPerStockUnit = u == soldBag ? price / p.bagWeightKg : price;
+    final added = u == soldBag ? quantity * p.bagWeightKg : (u == soldPack ? quantity * factor : quantity);
+    final costPerStockUnit = u == soldBag ? price / p.bagWeightKg : (u == soldPack ? price / factor : price);
     purchases.insert(
       0,
       Purchase(
@@ -608,11 +640,11 @@ class PosData {
         price: price,
         date: now ?? DateTime.now(),
         unit: u,
-        unitLabel: p.labelFor(u),
+        unitLabel: label.isNotEmpty ? label : p.labelFor(u),
         bagWeightKg: p.bagWeightKg,
-        supplierId: sup?.id,
+        factor: factor,
+        supplierId: supplierId,
         paidAmount: (paid == null || paid >= totalCost) ? null : money(paid),
-        oldDebtPaid: money(overpayApplied),
       ),
     );
     final i = products.indexWhere((x) => x.id == productId);
@@ -675,7 +707,8 @@ class PosData {
   double _customerFlow(int id) {
     var debt = 0.0;
     for (final s in sales) {
-      if (s.customerId == id) debt += s.due - s.oldDebtCollected;
+      // الفايض المتحصّل تلقائي بيتسجل كدفعة منفصلة، فمبنخصمهوش هنا تاني (كان بيتخصم مرتين).
+      if (s.customerId == id) debt += s.due;
     }
     for (final r in returns) {
       if (r.customerId == id) debt -= r.creditReduction;
@@ -742,14 +775,7 @@ class PosData {
   }
 
   // ---------- الموردين ----------
-  /// المورد المطابق للاسم المكتوب (من غير ما يضيف حاجة).
-  Supplier? findSupplier(String name) {
-    final n = name.trim();
-    if (n.isEmpty) return null;
-    return suppliers.where((x) => x.name == n).firstOrNull;
-  }
-
-  /// حفظ مورد جديد أو تعديله. المبلغ السابق المستحق له ([Supplier.openingBalance]) بيتسجّل للمورد الجديد،
+  /// حفظ مورد جديد أو تعديله. المبلغ المستحق سابقًا ([Supplier.openingBalance]) بيتسجّل للمورد الجديد،
   /// ولما نعدّل مورد موجود بيتغيّر بس لو [setOpening] = true (المدير بس من الشاشة).
   void saveSupplier(Supplier s, {bool setOpening = false}) {
     if (s.name.trim().isEmpty) throw PosException('ادخل اسم المورد');
@@ -790,7 +816,7 @@ class PosData {
   double _supplierFlow(int id) {
     var bal = 0.0;
     for (final p in purchases) {
-      if (p.supplierId == id) bal += p.due - p.oldDebtPaid;
+      if (p.supplierId == id) bal += p.due;
     }
     for (final p in supplierPayments) {
       if (p.supplierId == id) bal -= p.amount;
@@ -892,6 +918,7 @@ class PosData {
 
   /// [quantities] بنفس ترتيب بنود الفاتورة (0 = مفيش مرتجع من البند ده).
   SaleReturn addReturn(int saleNumber, List<double> quantities, {String note = '', String cashier = '', DateTime? now}) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يسجّل مرتجع');
     final sale = sales.where((s) => s.number == saleNumber).firstOrNull;
     if (sale == null) throw PosException('الفاتورة غير موجودة');
     if (quantities.length != sale.items.length) throw PosException('بيانات غير متطابقة');
@@ -903,7 +930,7 @@ class PosData {
       final q = money(quantities[k]);
       if (q < 0) throw PosException('الكمية لا يمكن أن تكون سالبة');
       if (q == 0) continue;
-      if ((it.soldAs == soldUnit || it.soldAs == soldBag) && q != q.roundToDouble()) {
+      if (!it.quantityOk(q)) {
         throw PosException('الكمية لازم تكون رقم صحيح في \"${it.name}\"');
       }
       final left = money(it.quantity - returnedQty(saleNumber, k));
@@ -917,6 +944,7 @@ class PosData {
         soldAs: it.soldAs,
         unitLabel: it.unitLabel,
         bagWeightKg: it.bagWeightKg,
+        factor: it.factor,
         note: it.note,
         partNo: it.partNo,
         warrantyDays: it.warrantyDays,
@@ -956,7 +984,7 @@ class PosData {
       money(returns.where((r) => r.saleNumber == saleNumber).fold<double>(0, (a, r) => a + r.refund));
 
   // ---------- قفل الوردية ----------
-Shift? lastShift(String cashier) => shifts.where((s) => s.cashier == cashier).firstOrNull;
+  Shift? lastShift(String cashier) => shifts.where((s) => s.cashier == cashier).firstOrNull;
 
   /// مبيعات وأرباح الوردية الحالية بس: من آخر قفل وردية للكاشير ده لحد دلوقتي.
   /// قبل أول قفل وردية بتبقى من بداية الاستخدام (زي ما كانت قبل كده)، وبعد كل قفل بتبدأ من صفر.
@@ -1116,7 +1144,7 @@ Shift? lastShift(String cashier) => shifts.where((s) => s.cashier == cashier).fi
       purchases: list('purchases', Purchase.fromJson),
       customers: list('customers', Customer.fromJson),
       users: list('users', AppUser.fromJson),
-      settings: AppSettings.fromJson(j['settings'] as Map<String, dynamic>),
+      settings: j['settings'] is Map<String, dynamic> ? AppSettings.fromJson(j['settings'] as Map<String, dynamic>) : AppSettings(),
       payments: list('payments', Payment.fromJson),
       debtAdds: list('debtAdds', DebtAdd.fromJson),
       suppliers: list('suppliers', Supplier.fromJson),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../config.dart';
 import '../core/pos_data.dart' show PosException;
 import '../store.dart';
 import '../widgets.dart';
@@ -14,11 +15,13 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _name = TextEditingController();
   final _pass = TextEditingController();
+  final _pass2 = TextEditingController();
 
   @override
   void dispose() {
     _name.dispose();
     _pass.dispose();
+    _pass2.dispose();
     super.dispose();
   }
 
@@ -29,6 +32,23 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _busy = true);
     try {
       await widget.store.signIn(_name.text, _pass.text);
+    } on PosException catch (e) {
+      if (mounted) toast(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// إنشاء حساب المدير الأول (نسخة الأوفلاين، أول تشغيل).
+  Future<void> _setup() async {
+    if (_busy) return;
+    if (_pass.text != _pass2.text) {
+      toast(context, 'كلمتين المرور مش زي بعض', error: true);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await widget.store.setupManager(_name.text, _pass.text);
     } on PosException catch (e) {
       if (mounted) toast(context, e.message, error: true);
     } finally {
@@ -66,6 +86,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final setup = widget.store.auth?.needsSetup == true;
     return Scaffold(
       body: Column(
         children: [
@@ -83,7 +104,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       children: [
                         PanelHeader(
                           icon: Icons.lock_outline,
-                          title: 'تسجيل الدخول',
+                          title: setup ? 'إنشاء حساب المدير' : 'تسجيل الدخول',
                         ),
                         Padding(
                           padding: const EdgeInsets.all(24),
@@ -95,31 +116,44 @@ class _LoginScreenState extends State<LoginScreen> {
                                   widget.store.loadError!,
                                   style: const TextStyle(color: Colors.red),
                                 ),
-                              field(_name, 'الإيميل أو اسم المستخدم'),
+                              if (setup)
+                                const Padding(
+                                  padding: EdgeInsets.only(bottom: 8),
+                                  child: Text('أول تشغيل: اعمل حساب المدير. هتستخدمه لإضافة الموظفين، واحفظ كلمة المرور كويس.'),
+                                ),
+                              field(_name, setup ? 'اسم المستخدم' : (offlineMode ? 'اسم المستخدم' : 'الإيميل أو اسم المستخدم')),
                               field(
                                 _pass,
                                 'كلمة المرور',
                                 password: true,
-                                onSubmitted: (_) => _submit(),
+                                onSubmitted: (_) => setup ? null : _submit(),
                               ),
+                              if (setup)
+                                field(
+                                  _pass2,
+                                  'تأكيد كلمة المرور',
+                                  password: true,
+                                  onSubmitted: (_) => _setup(),
+                                ),
                               const SizedBox(height: 12),
                               FilledButton(
                                 style: FilledButton.styleFrom(
                                   minimumSize: const Size.fromHeight(46),
                                 ),
-                                onPressed: _busy ? null : _submit,
+                                onPressed: _busy ? null : (setup ? _setup : _submit),
                                 child: _busy
                                     ? const SizedBox(
                                         height: 20,
                                         width: 20,
                                         child: CircularProgressIndicator(strokeWidth: 2),
                                       )
-                                    : const Text('تسجيل الدخول'),
+                                    : Text(setup ? 'إنشاء الحساب والدخول' : 'تسجيل الدخول'),
                               ),
-                              TextButton(
-                                onPressed: _busy ? null : _forgot,
-                                child: const Text('نسيت كلمة المرور؟'),
-                              ),
+                              if (!setup && !offlineMode)
+                                TextButton(
+                                  onPressed: _busy ? null : _forgot,
+                                  child: const Text('نسيت كلمة المرور؟'),
+                                ),
                             ],
                           ),
                         ),

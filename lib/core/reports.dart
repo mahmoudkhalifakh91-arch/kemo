@@ -57,7 +57,7 @@ List<Bucket> bucketize(DateRange r, Iterable<MapEntry<DateTime, double>> entries
 String qtyText(PosData d, int productId, double qty) {
   final p = d.product(productId);
   if (p == null) return num2(qty);
-  return p.isBulk ? bagStockText(qty, p.bagWeightKg, withTotal: true) : '${num2(qty)} ${p.unitName}';
+  return p.isBulk ? bagStockText(qty, p.bagWeightKg, withTotal: true, bag: p.bagName) : p.qtyText(qty, withTotal: true);
 }
 
 class ItemRow {

@@ -11,17 +11,18 @@ class ProductPreset {
   final String key, label, asset;
 }
 
-const productPresets = <ProductPreset>[
+/// مفيش صور جاهزة لمحل الدخان، الصور بترفع من الجهاز.
+const productPresets = <ProductPreset>[];
+
+/// صور النسخة القديمة (سباكة ومواد بناء): مش بتظهر في الاختيار، بس الأصناف القديمة اللي بتستخدمها لسه بتعرضها.
+const _legacyPresets = <ProductPreset>[
   ProductPreset('starter', 'مارش', 'assets/products/starter.jpg'),
   ProductPreset('alternator', 'دينامو', 'assets/products/alternator.jpg'),
   ProductPreset('solenoid', 'سلف (أوتوماتيك المارش)', 'assets/products/solenoid.jpg'),
   ProductPreset('regulator', 'ريجيوليتر / دايودات', 'assets/products/regulator.jpg'),
   ProductPreset('parts', 'بنّاء / روتور / فرش', 'assets/products/parts.jpg'),
   ProductPreset('cables', 'كابلات ووصلات', 'assets/products/cables.jpg'),
-];
 
-/// صور النسخة القديمة (سباكة ومواد بناء): مش بتظهر في الاختيار، بس الأصناف القديمة اللي بتستخدمها لسه بتعرضها.
-const _legacyPresets = <ProductPreset>[
   ProductPreset('cement', 'أسمنت', 'assets/products/cement.jpg'),
   ProductPreset('white_cement', 'أسمنت أبيض', 'assets/products/white_cement.jpg'),
   ProductPreset('ppr', 'بولي', 'assets/products/ppr.jpg'),

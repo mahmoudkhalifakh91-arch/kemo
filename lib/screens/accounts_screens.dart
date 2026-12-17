@@ -1,14 +1,10 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';
 import '../core/pos_data.dart';
-import '../core/statement.dart';
 import '../export.dart';
-import '../invoice/statement_preview.dart';
-import '../invoice/invoice_preview.dart';
+import '../invoice/statement_page.dart';
 import '../store.dart';
 import '../widgets.dart';
 import '../core/device_ids.dart';
@@ -79,86 +75,30 @@ class StatementScreen extends StatefulWidget {
     required this.build,
     required this.onPay,
     this.reminderText,
-    this.partyLabel = 'العميل',
-    this.plusLabel = 'مدين',
-    this.minusLabel = 'دائن',
+    this.docTitle = 'كشف حساب عميل',
+    this.partyLabel = 'العميل:',
   });
   final PosStore store;
   final String title, phone, balanceLabel, payLabel;
-
-  /// «العميل» أو «المورد» (بيظهر في الطباعة).
-  final String partyLabel;
-
-  /// عناوين عمودي الزيادة والنقص في الطباعة (مدين/دائن للعميل، مشتريات/مدفوعات للمورد).
-  final String plusLabel, minusLabel;
   final StatementData Function() build;
   final Future<void> Function(BuildContext context) onPay;
   final String Function(double balance)? reminderText;
+  final String docTitle, partyLabel;
 
   @override
   State<StatementScreen> createState() => _StatementScreenState();
 }
 
 class _StatementScreenState extends State<StatementScreen> {
-  /// فلتر التاريخ (من يوم - إلى يوم، الاتنين شاملين). null = كل الحركات.
-  DateTimeRange? _range;
-
-  static String _dText(DateTime d) => arabicDigits('${d.day}/${d.month}/${d.year}');
-
-  Future<void> _pickRange() async {
-    final now = DateTime.now();
-    final picked = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(now.year, now.month, now.day + 1),
-      initialDateRange: _range,
-      helpText: 'اختار الفترة',
-      saveText: 'تطبيق',
-    );
-    if (picked != null) setState(() => _range = picked);
-  }
-
-  void _setRange(DateTime from, DateTime to) => setState(() => _range = DateTimeRange(start: from, end: to));
-
-  void _openSale(int number) {
-    final sale = widget.store.data.sales.where((x) => x.number == number).firstOrNull;
-    if (sale == null) {
-      toast(context, 'الفاتورة دي مش موجودة (اتحذفت)', error: true);
-      return;
-    }
-    showInvoice(context, widget.store, sale);
-  }
-
-  StatementDoc _doc(StatementView view) {
-    final st = widget.store.data.settings;
-    final r = _range;
-    return StatementDoc(
-      storeName: st.storeName,
-      thanksText: st.thanksText,
-      storeAddress: st.storeAddress,
-      storePhone: st.storePhone,
-      logo: st.storeLogo.isEmpty ? null : base64Decode(st.storeLogo),
-      partyLabel: widget.partyLabel,
-      partyName: widget.title,
-      phone: widget.phone,
-      periodText: r == null ? 'كل الحركات' : 'من ${_dText(r.start)} إلى ${_dText(r.end)}',
-      printedAt: DateTime.now(),
-      balanceLabel: widget.balanceLabel,
-      plusLabel: widget.plusLabel,
-      minusLabel: widget.minusLabel,
-      view: view,
-    );
-  }
-
-  Widget _sumLine(String k, String v, {bool bold = false}) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(k),
-            Text(v, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600)),
-          ],
-        ),
+  void _preview(StatementData data) => showStatement(
+        context,
+        widget.store,
+        docTitle: widget.docTitle,
+        partyLabel: widget.partyLabel,
+        partyName: widget.title,
+        phone: widget.phone,
+        balanceLabel: widget.balanceLabel,
+        data: data,
       );
 
   @override
@@ -168,35 +108,14 @@ class _StatementScreenState extends State<StatementScreen> {
           listenable: widget.store,
           builder: (context, _) {
             final data = widget.build();
-            final range = _range;
-            final view = applyPeriod(data, from: range?.start, to: range?.end);
-            final primary = Theme.of(context).colorScheme.primary;
+            var running = 0.0;
             final rows = <Widget>[];
-            if (view.filtered) {
+            for (final e in data.entries) {
+              running = money(running + e.plus - e.minus);
               rows.add(
                 ListTile(
                   dense: true,
-                  title: const Text('رصيد أول الفترة', style: TextStyle(fontWeight: FontWeight.w700)),
-                  trailing: Text(egp(view.opening), style: const TextStyle(fontWeight: FontWeight.w700)),
-                ),
-              );
-            }
-            for (final r in view.rows) {
-              final e = r.entry;
-              final saleNo = e.saleNumber;
-              rows.add(
-                ListTile(
-                  dense: true,
-                  onTap: saleNo == null ? null : () => _openSale(saleNo),
-                  title: Row(
-                    children: [
-                      Flexible(child: Text(e.title, style: const TextStyle(fontWeight: FontWeight.w700))),
-                      if (saleNo != null) ...[
-                        const SizedBox(width: 6),
-                        Icon(Icons.open_in_new, size: 14, color: primary),
-                      ],
-                    ],
-                  ),
+                  title: Text(e.title, style: const TextStyle(fontWeight: FontWeight.w700)),
                   subtitle: Text('${arDateTime(e.date)}${e.detail.isEmpty ? '' : '\n${e.detail}'}'),
                   isThreeLine: e.detail.isNotEmpty,
                   trailing: Column(
@@ -205,7 +124,7 @@ class _StatementScreenState extends State<StatementScreen> {
                     children: [
                       if (e.plus > 0) Text('+ ${egp(e.plus)}', style: TextStyle(color: Colors.red.shade700, fontWeight: FontWeight.w700)),
                       if (e.minus > 0) Text('- ${egp(e.minus)}', style: TextStyle(color: Colors.green.shade700, fontWeight: FontWeight.w700)),
-                      Text('الرصيد ${egp(r.balance)}', style: const TextStyle(fontSize: 11)),
+                      Text('الرصيد ${egp(running)}', style: const TextStyle(fontSize: 11)),
                     ],
                   ),
                 ),
@@ -214,108 +133,71 @@ class _StatementScreenState extends State<StatementScreen> {
             return ListView(
               padding: const EdgeInsets.all(12),
               children: [
-                if (widget.phone.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(widget.phone, style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
-                  ),
-                // فلتر التاريخ
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: _pickRange,
-                      icon: const Icon(Icons.date_range),
-                      label: Text(
-                        range == null ? 'فلتر بالتاريخ (اختار الفترة)' : '${_dText(range.start)}  -  ${_dText(range.end)}',
-                      ),
-                    ),
-                    ActionChip(
-                      label: const Text('هذا الشهر'),
-                      onPressed: () {
-                        final n = DateTime.now();
-                        _setRange(DateTime(n.year, n.month, 1), DateTime(n.year, n.month, n.day));
-                      },
-                    ),
-                    ActionChip(
-                      label: const Text('آخر 30 يوم'),
-                      onPressed: () {
-                        final n = DateTime.now();
-                        _setRange(DateTime(n.year, n.month, n.day - 29), DateTime(n.year, n.month, n.day));
-                      },
-                    ),
-                    if (range != null)
-                      TextButton.icon(
-                        onPressed: () => setState(() => _range = null),
-                        icon: const Icon(Icons.close),
-                        label: const Text('مسح التاريخ'),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: data.balance > 0 ? () => widget.onPay(context) : null,
-                      icon: const Icon(Icons.payments),
-                      label: Text(widget.payLabel),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => showStatementPreview(context, _doc(view)),
-                      icon: const Icon(Icons.print),
-                      label: const Text('طباعة / PDF'),
-                    ),
-                    if (widget.reminderText != null && data.balance > 0)
-                      OutlinedButton.icon(
-                        onPressed: () => shareViaWhatsApp(
-                          context,
-                          pdf: null,
-                          fileName: '',
-                          text: widget.reminderText!(data.balance),
-                          phone: widget.phone,
-                        ),
-                        icon: const Icon(Icons.share),
-                        label: const Text('تذكير واتساب'),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
+                RepaintBoundary(
+                  child: Container(
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    padding: const EdgeInsets.all(8),
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(widget.balanceLabel, style: const TextStyle(fontSize: 15)),
-                            Text(
-                              egp(data.balance),
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w800,
-                                color: data.balance > 0 ? Colors.red.shade700 : Colors.green.shade700,
+                        Text(widget.store.data.settings.storeName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                        Text('كشف حساب: ${widget.title}${widget.phone.isEmpty ? '' : ' - ${widget.phone}'}'),
+                        Text('بتاريخ ${arDateTime(DateTime.now())}', style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
+                        const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: data.balance > 0 ? () => widget.onPay(context) : null,
+                            icon: const Icon(Icons.payments),
+                            label: Text(widget.payLabel),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: () => _preview(data),
+                            icon: const Icon(Icons.print),
+                            label: const Text('طباعة / PDF'),
+                          ),
+                          if (widget.reminderText != null && data.balance > 0)
+                            OutlinedButton.icon(
+                              onPressed: () => shareViaWhatsApp(
+                                context,
+                                pdf: null,
+                                fileName: '',
+                                text: widget.reminderText!(data.balance),
+                                phone: widget.phone,
                               ),
+                              icon: const Icon(Icons.share),
+                              label: const Text('تذكير واتساب'),
                             ),
-                          ],
-                        ),
-                        if (view.filtered) ...[
-                          const Divider(height: 20),
-                          _sumLine('رصيد أول الفترة', egp(view.opening)),
-                          _sumLine('إجمالي ${widget.plusLabel}', egp(view.totalPlus)),
-                          _sumLine('إجمالي ${widget.minusLabel}', egp(view.totalMinus)),
-                          _sumLine('الرصيد في نهاية الفترة', egp(view.closing), bold: true),
                         ],
+                      ),
+                        const SizedBox(height: 8),
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(widget.balanceLabel, style: const TextStyle(fontSize: 15)),
+                                Text(
+                                  egp(data.balance),
+                                  style: TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w800,
+                                    color: data.balance > 0 ? Colors.red.shade700 : Colors.green.shade700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (rows.isEmpty) const EmptyState('لا توجد حركات'),
+                        Card(child: Column(children: rows)),
                       ],
                     ),
                   ),
                 ),
-                if (view.rows.isEmpty) EmptyState(view.filtered ? 'لا توجد حركات في الفترة دي' : 'لا توجد حركات'),
-                Card(child: Column(children: rows)),
               ],
             );
           },
@@ -342,17 +224,7 @@ void openCustomerStatement(BuildContext context, PosStore store, Customer c) {
               'فاتورة #${invoiceLabel(s.number)}',
               'الإجمالي ${egp(s.total)} • المدفوع ${egp(s.paid)}',
               plus: s.due,
-              saleNumber: s.number,
             ));
-            if (s.oldDebtCollected > 0.004) {
-              list.add(StatementEntry(
-                s.date,
-                'تحصيل من فاتورة #${invoiceLabel(s.number)}',
-                'فايض المدفوع اتخصم من الدين السابق',
-                minus: s.oldDebtCollected,
-                saleNumber: s.number,
-              ));
-            }
           }
           for (final r in d.returns.where((r) => r.customerId == c.id)) {
             list.add(StatementEntry(
@@ -360,7 +232,6 @@ void openCustomerStatement(BuildContext context, PosStore store, Customer c) {
               'مرتجع من فاتورة #${invoiceLabel(r.saleNumber)}',
               'قيمة المرتجع ${egp(r.refund)}',
               minus: r.creditReduction,
-              saleNumber: r.saleNumber,
             ));
           }
           for (final p in d.payments.where((p) => p.customerId == c.id)) {
@@ -412,13 +283,18 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
   final _name = TextEditingController();
   final _phone = TextEditingController();
   final _opening = TextEditingController();
+  final _search = TextEditingController();
   Supplier? _editing;
+
+  /// بدون بحث بنعرض آخر موردين بس (علشان الشاشة تفضل خفيفة لو الموردين كتير).
+  static const _recent = 30;
 
   @override
   void dispose() {
     _name.dispose();
     _phone.dispose();
     _opening.dispose();
+    _search.dispose();
     super.dispose();
   }
 
@@ -427,6 +303,13 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
         _name.clear();
         _phone.clear();
         _opening.clear();
+      });
+
+  void _edit(Supplier s) => setState(() {
+        _editing = s;
+        _name.text = s.name;
+        _phone.text = s.phone;
+        _opening.text = s.openingBalance > 0 ? num2(s.openingBalance) : '';
       });
 
   double _amount(TextEditingController c) {
@@ -458,7 +341,7 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
     if (ok) _reset();
   }
 
-  void _open(Supplier s) {
+  void _openStatement(Supplier s) {
     final store = widget.store;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -468,9 +351,8 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
           phone: s.phone,
           balanceLabel: 'المستحق للمورد (عليك)',
           payLabel: 'دفع للمورد',
-          partyLabel: 'المورد',
-          plusLabel: 'مشتريات',
-          minusLabel: 'مدفوعات',
+          docTitle: 'كشف حساب مورد',
+          partyLabel: 'المورد:',
           build: () {
             final d = store.data;
             final list = <StatementEntry>[];
@@ -481,14 +363,6 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
                 '${num2(p.quantity)} ${p.unitLabel} • الإجمالي ${egp(p.total)} • المدفوع ${egp(p.paid)}',
                 plus: p.due,
               ));
-              if (p.oldDebtPaid > 0.004) {
-                list.add(StatementEntry(
-                  p.date,
-                  'سداد من مشتريات: ${p.productName}',
-                  'فايض المدفوع اتخصم من الدين السابق',
-                  minus: p.oldDebtPaid,
-                ));
-              }
             }
             for (final p in d.supplierPayments.where((p) => p.supplierId == s.id)) {
               list.add(StatementEntry(p.date, 'دفعة للمورد', p.note, minus: p.amount));
@@ -524,8 +398,132 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
     );
   }
 
-  /// إضافة دين يدوي للمورد (مشتريات اتنسي أجلها أو مبلغ من غير فاتورة).
-  Future<void> _addDebt(Supplier s) async {
+  @override
+  Widget build(BuildContext context) {
+    final d = widget.store.data;
+    final manager = widget.store.user?.isManager ?? false;
+    final q = _search.text.trim().toLowerCase();
+    final searching = q.length >= 2;
+    final all = d.suppliers;
+    final shown = searching
+        ? all.where((s) => s.name.toLowerCase().contains(q) || s.phone.contains(q)).take(100).toList()
+        : all.take(_recent).toList();
+
+    Widget formField(Widget f, double w) => SizedBox(width: w, child: f);
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        SectionTitle(_editing == null ? 'إضافة مورد' : 'تعديل مورد: ${_editing!.name}'),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                const gap = 12.0;
+                final cols = box.maxWidth >= 600 ? 3 : (box.maxWidth >= 400 ? 2 : 1);
+                final w = (box.maxWidth - gap * (cols - 1)) / cols;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: gap,
+                      children: [
+                        formField(field(_name, 'اسم المورد'), w),
+                        formField(field(_phone, 'رقم الهاتف'), w),
+                        if (manager)
+                          formField(
+                            field(_opening, 'له عندي مبلغ سابق قد ايه', number: true, hint: 'لو عليك فلوس له قبل البرنامج'),
+                            w,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: _save,
+                          icon: Icon(_editing == null ? Icons.local_shipping_outlined : Icons.save),
+                          label: Text(_editing == null ? 'إضافة المورد' : 'حفظ التعديل'),
+                        ),
+                        if (_editing != null) OutlinedButton(onPressed: _reset, child: const Text('إلغاء')),
+                      ],
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+        SectionTitle('الموردين (${all.length})  •  إجمالي المستحق ${egp(d.totalSupplierDebts)}'),
+        TextField(
+          controller: _search,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            labelText: 'بحث عن مورد',
+            hintText: 'اكتب حرفين أو أكتر من الاسم أو الهاتف',
+            prefixIcon: Icon(Icons.search),
+          ),
+        ),
+        const SizedBox(height: 6),
+        if (all.isEmpty) const EmptyState('لا يوجد موردين بعد'),
+        if (all.isNotEmpty && !searching && all.length > _recent)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              'بنعرض آخر $_recent مورد. اكتب حرفين أو أكتر في البحث للوصول لباقي الموردين.',
+              style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+            ),
+          ),
+        if (searching && shown.isEmpty) const EmptyState('مفيش مورد بالاسم ده'),
+        for (final s in shown)
+          _SupplierRow(
+            key: ValueKey(s.id),
+            store: widget.store,
+            supplier: s,
+            manager: manager,
+            onEdit: () => _edit(s),
+            onStatement: () => _openStatement(s),
+            onDeleted: () {
+              if (mounted && _editing?.id == s.id) _reset();
+            },
+          ),
+      ],
+    );
+  }
+}
+
+/// صف مورد: بياناته والمستحق له وسداد مباشر من غير ما تفتح شاشة تانية.
+class _SupplierRow extends StatefulWidget {
+  const _SupplierRow({
+    super.key,
+    required this.store,
+    required this.supplier,
+    required this.manager,
+    required this.onEdit,
+    required this.onStatement,
+    required this.onDeleted,
+  });
+  final PosStore store;
+  final Supplier supplier;
+  final bool manager;
+  final VoidCallback onEdit, onStatement, onDeleted;
+  @override
+  State<_SupplierRow> createState() => _SupplierRowState();
+}
+
+class _SupplierRowState extends State<_SupplierRow> {
+  final _pay = TextEditingController();
+
+  @override
+  void dispose() {
+    _pay.dispose();
+    super.dispose();
+  }
+
+  Future<void> _addDebt() async {
+    final s = widget.supplier;
     final r = await askAmount(
       context,
       'إضافة دين للمورد ${s.name}',
@@ -542,66 +540,103 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
     );
   }
 
+  void _collect() {
+    final v = parseNum(_pay.text);
+    if (v == null) {
+      toast(context, 'ادخل مبلغ الدفعة', error: true);
+      return;
+    }
+    final ok = guard(
+      context,
+      () => widget.store.mutate(
+        (d) => d.addSupplierPayment(widget.supplier.id, v, cashier: widget.store.user?.username ?? ''),
+      ),
+      'تم تسجيل الدفعة',
+    );
+    if (ok) _pay.clear();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final s = widget.supplier;
     final d = widget.store.data;
-    final manager = widget.store.user?.isManager ?? false;
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        const SectionTitle('إضافة / تعديل مورد'),
-        field(_name, 'اسم المورد'),
-        field(_phone, 'رقم الهاتف', onSubmitted: manager ? null : (_) => _save()),
-        if (manager)
-          field(_opening, 'له عندي مبلغ سابق قد ايه', number: true, hint: 'لو عليك فلوس له قبل البرنامج', onSubmitted: (_) => _save()),
-        Wrap(
-          spacing: 8,
+    final bal = d.supplierBalance(s.id);
+    final owed = bal > 0.004;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            FilledButton(onPressed: _save, child: const Text('حفظ')),
-            if (_editing != null) OutlinedButton(onPressed: _reset, child: const Text('إلغاء')),
+            Text(s.name, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+            if (s.phone.isNotEmpty) Text(s.phone, style: TextStyle(fontSize: 12.5, color: Theme.of(context).hintColor)),
+            const SizedBox(height: 6),
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: 'المستحق له: ', style: TextStyle(color: Theme.of(context).hintColor, fontSize: 12.5)),
+                  TextSpan(
+                    text: owed ? egp(bal) : 'لا يوجد',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: owed ? Colors.red.shade700 : Colors.green.shade700),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (owed) ...[
+                  SizedBox(
+                    width: 150,
+                    child: TextField(
+                      controller: _pay,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      onSubmitted: (_) => _collect(),
+                      decoration: const InputDecoration(labelText: 'مبلغ الدفعة', isDense: true),
+                    ),
+                  ),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+                    onPressed: _collect,
+                    icon: const Icon(Icons.payments_outlined, size: 18),
+                    label: const Text('دفع'),
+                  ),
+                  TextButton(onPressed: () => _pay.text = num2(bal), child: const Text('المبلغ كله')),
+                ],
+                if (widget.manager)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.red.shade700),
+                    onPressed: _addDebt,
+                    icon: const Icon(Icons.add_circle_outline, size: 18),
+                    label: const Text('إضافة دين'),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: widget.onStatement,
+                  icon: const Icon(Icons.receipt_long, size: 18),
+                  label: const Text('كشف حساب'),
+                ),
+                if (widget.manager) ...[
+                  IconButton(tooltip: 'تعديل', icon: const Icon(Icons.edit, color: Colors.orange), onPressed: widget.onEdit),
+                  IconButton(
+                    tooltip: 'حذف',
+                    icon: const Icon(Icons.delete, color: Colors.red),
+                    onPressed: () async {
+                      if (await confirm(context, 'حذف المورد "${s.name}"؟')) {
+                        if (!context.mounted) return;
+                        final ok = guard(context, () => widget.store.mutate((d) => d.deleteSupplier(s.id)), 'تم حذف المورد');
+                        if (ok) widget.onDeleted();
+                      }
+                    },
+                  ),
+                ],
+              ],
+            ),
           ],
         ),
-        SectionTitle('الموردين (إجمالي المستحق ${egp(d.totalSupplierDebts)})'),
-        if (d.suppliers.isEmpty) const EmptyState('لا يوجد موردين بعد'),
-        for (final s in d.suppliers)
-          Card(
-            child: ListTile(
-              onTap: () => _open(s),
-              title: Text(s.name),
-              subtitle: Text('${s.phone}${s.phone.isEmpty ? '' : '  •  '}المستحق له: ${egp(d.supplierBalance(s.id))}'),
-              trailing: manager
-                  ? Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'إضافة دين',
-                          icon: Icon(Icons.add_circle_outline, color: Colors.red.shade700),
-                          onPressed: () => _addDebt(s),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.edit, color: Colors.orange),
-                          onPressed: () => setState(() {
-                            _editing = s;
-                            _name.text = s.name;
-                            _phone.text = s.phone;
-                            _opening.text = s.openingBalance > 0 ? num2(s.openingBalance) : '';
-                          }),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete, color: Colors.red),
-                          onPressed: () async {
-                            if (await confirm(context, 'حذف المورد "${s.name}"؟')) {
-                              if (!context.mounted) return;
-                              guard(context, () => widget.store.mutate((d) => d.deleteSupplier(s.id)), 'تم حذف المورد');
-                            }
-                          },
-                        ),
-                      ],
-                    )
-                  : null,
-            ),
-          ),
-      ],
+      ),
     );
   }
 }

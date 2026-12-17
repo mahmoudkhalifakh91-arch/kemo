@@ -57,7 +57,9 @@ class InvoicePage extends StatelessWidget {
       );
 
   TableRow _itemRow(int i, SaleItem it) {
-    final bagInfo = (it.soldAs == soldBag && it.bagWeightKg > 0) ? ' (${num2(it.bagWeightKg)} كجم)' : '';
+    final bagInfo = (it.soldAs == soldBag && it.bagWeightKg > 0)
+        ? ' (${num2(it.bagWeightKg)} كجم)'
+        : (it.soldAs == soldPack ? ' (${num2(it.factor)} وحدة)' : '');
     final extras = <String>[
       if (it.partNo.isNotEmpty) 'رقم القطعة: ${it.partNo}',
       if (it.warrantyDays > 0) 'ضمان ${it.warrantyDays} يوم',
@@ -96,7 +98,7 @@ class InvoicePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final customer = sale.customerName.isEmpty ? 'عميل نقدي' : sale.customerName;
     final finalTotal = sale.total + previousDebt;
-    // إجمالي المتحصّل فعليًا = المدفوع على الفاتورة + أي فايض اتحصّل تلقائي من دين سابق.
+    // إجمالي المتحصّل فعليًا في الفاتورة دي = المدفوع على الفاتورة + أي فايض اتحصّل تلقائي من دين سابق.
     final tendered = sale.paid + sale.oldDebtCollected;
     final remaining = finalTotal - tendered < 0 ? 0.0 : finalTotal - tendered;
     final footer = <String>[

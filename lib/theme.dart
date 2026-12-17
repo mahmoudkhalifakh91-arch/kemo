@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// ألوان وستايل كاشير السباكة (كحلي + دهبي) على نظام Khalifa Tech.
+/// ألوان وستايل كاشير السباكة (كحلي + دهبي) لمحل «العز للدخان».
 class Brand {
   Brand._();
   static const navy50 = Color(0xFFEEF3FB);

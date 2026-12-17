@@ -102,7 +102,7 @@ void main() {
 
     test('الموظف مبيرصدش الموردين والمشتريات', () {
       final names = syncCollections.where((c) => c.managerOnly).map((c) => c.name).toSet();
-      expect(names, {'purchases', 'suppliers', 'supplierPayments'});
+      expect(names, {'purchases', 'suppliers', 'supplierPayments', 'supplierDebtAdds'});
       final d = PosData.sample();
       final shadow = SyncShadow()..snapshot(d, isManager: false);
       d.suppliers.add(const Supplier(id: 900, name: 'مورد', phone: ''));
