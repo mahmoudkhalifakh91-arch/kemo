@@ -110,21 +110,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       if (file == null || !mounted) return;
       final raw = utf8.decode(await file.readAsBytes());
-      if (!mounted) return;
-      final choice = await showDialog<String>(
-        context: context,
-        builder: (d) => AlertDialog(
-          title: const Text('استرجاع نسخة'),
-          content: const Text('سيتم استبدال البيانات الحالية (الأصناف والفواتير والمرتجعات والعملاء...). تحب تسترجع الإعدادات كمان ولا تسيب إعدادات المحل الحالية؟'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
-            OutlinedButton(onPressed: () => Navigator.pop(d, 'all'), child: const Text('كل شيء مع الإعدادات')),
-            FilledButton(onPressed: () => Navigator.pop(d, 'data'), child: const Text('الداتا بدون الإعدادات')),
-          ],
-        ),
-      );
-      if (choice == null) return;
-      await widget.store.restoreBackup(raw, keepSettings: choice == 'data');
+      if (!mounted || !await confirm(context, 'سيتم استبدال كل البيانات الحالية. متأكد؟')) return;
+      await widget.store.restoreBackup(raw);
     } catch (e) {
       if (mounted) toast(context, '$e', error: true);
     }

@@ -15,37 +15,10 @@ const String soldUnit = 'unit';
 const String soldMeter = 'meter';
 const String soldBag = 'bag';
 const String soldKilo = 'kilo';
-const String soldPack = 'pack'; // وحدة أكبر من الوحدة الأساسية (علبة، قاروصة، كرتونة...)
 
 double money(num v) => (v * 100).round() / 100;
 double _d(dynamic v) => (v as num? ?? 0).toDouble();
 int _i(dynamic v) => (v as num? ?? 0).toInt();
-
-/// وحدة بيع إضافية للمنتج (علبة، قاروصة، كرتونة...).
-/// المخزون بيتسجل دايماً بالوحدة الأساسية (الأصغر، مثلاً السيجارة)،
-/// و[factor] هو عدد الوحدات الأساسية جوه الوحدة دي (العلبة = 20، القاروصة = 200).
-class ProductUnit {
-  const ProductUnit({required this.name, required this.factor, required this.price, this.barcode = ''});
-  final String name, barcode;
-  final double factor, price;
-
-  Map<String, dynamic> toJson() => {'name': name, 'factor': factor, 'price': price, 'barcode': barcode};
-
-  factory ProductUnit.fromJson(Map<String, dynamic> j) => ProductUnit(
-        name: j['name'] as String? ?? '',
-        factor: _d(j['factor']),
-        price: _d(j['price']),
-        barcode: j['barcode'] as String? ?? '',
-      );
-}
-
-/// وحدة بيع جاهزة للعرض: الأساسية (معامل 1) + الإضافية.
-class SellUnit {
-  const SellUnit({required this.name, required this.factor, required this.price, required this.cost, this.barcode = ''});
-  final String name, barcode;
-  final double factor, price, cost;
-  bool get isBase => factor == 1;
-}
 
 class Product {
   final int id;
@@ -55,12 +28,9 @@ class Product {
   final String image;
   final String sellMode, unitLabel;
 
-  /// وحدات بيع إضافية أكبر من الوحدة الأساسية ([unitLabel])، مرتبة من الأصغر للأكبر.
-  final List<ProductUnit> units;
-
   /// بيانات قطع غيار كهرباء السيارات (كلها اختيارية):
   /// رقم القطعة (OEM)، الماركة، السيارات المتوافقة، المواصفات (12V / 90A / 1.4kW)،
-  /// الحالة (أصلي / تجاري / تجديد / مستعمل)، مكان التخزين (رف)، ومدة الضمان بالأيام.
+  /// الحالة (أصلي / جديد / مستعمل)، مكان التخزين (رف)، ومدة الضمان بالأيام.
   final String partNo, brand, fitment, spec, condition, shelf;
   final int warrantyDays;
 
@@ -68,9 +38,6 @@ class Product {
   /// و [buyPrice] و [sellPrice] هما سعر الكيلو، و [bagPrice] سعر الشيكارة كاملة.
   final double stock, minStock, maxStock, buyPrice, sellPrice;
   final double bagWeightKg, bagPrice;
-
-  /// اسم العبوة للمنتج بالعبوة والكيلو: شيكارة (فحم)، علبة (معسل)، كرتونة... فاضي = شيكارة.
-  final String bagLabel;
 
   const Product({
     required this.id,
@@ -80,7 +47,6 @@ class Product {
     this.image = '',
     this.sellMode = modeUnit,
     this.unitLabel = '',
-    this.units = const [],
     this.partNo = '',
     this.brand = '',
     this.fitment = '',
@@ -95,11 +61,7 @@ class Product {
     this.sellPrice = 0,
     this.bagWeightKg = 0,
     this.bagPrice = 0,
-    this.bagLabel = '',
   });
-
-  /// اسم العبوة (شيكارة / علبة...).
-  String get bagName => bagLabel.trim().isEmpty ? 'شيكارة' : bagLabel.trim();
 
   bool get isBulk => sellMode == modeBulk;
   bool get isMeter => sellMode == modeMeter;
@@ -115,47 +77,7 @@ class Product {
       ].join('  •  ');
 
   /// كل النصوص اللي البحث بيدور فيها.
-  String get searchText =>
-      '$name $category $barcode ${units.map((u) => u.barcode).join(' ')} $partNo $brand $fitment $spec $shelf'.toLowerCase();
-
-  bool get hasUnits => sellMode == modeUnit && units.isNotEmpty;
-
-  /// كل وحدات البيع من الأصغر للأكبر (الأساسية أولاً). التكلفة محسوبة من تكلفة الوحدة الأساسية.
-  List<SellUnit> get sellUnits => [
-        SellUnit(name: unitName, factor: 1, price: sellPrice, cost: buyPrice, barcode: barcode),
-        if (sellMode == modeUnit)
-          for (final u in units)
-            SellUnit(name: u.name, factor: u.factor, price: u.price, cost: money(buyPrice * u.factor), barcode: u.barcode),
-      ];
-
-  /// الوحدة اللي معاملها [factor] (null = مش موجودة).
-  SellUnit? sellUnitByFactor(double factor) {
-    for (final u in sellUnits) {
-      if ((u.factor - factor).abs() < 0.0001) return u;
-    }
-    return null;
-  }
-
-  /// كمية بالوحدة الأساسية مكتوبة بالوحدات الأكبر. مثال: "5 قاروصة + 3 علبة + 7 سيجارة".
-  String qtyText(double qty, {bool withTotal = false}) {
-    if (!hasUnits) return '${num2(qty)} $unitName';
-    var rest = qty < 0 ? 0.0 : (qty * 100).round() / 100;
-    final parts = <String>[];
-    final list = sellUnits.reversed.toList(); // من الأكبر للأصغر
-    for (final u in list) {
-      if (u.isBase) {
-        if (rest > 0 || parts.isEmpty) parts.add('${num2(money(rest))} ${u.name}');
-      } else {
-        final n = (rest / u.factor + 0.0000001).floor();
-        if (n > 0) {
-          parts.add('$n ${u.name}');
-          rest = money(rest - n * u.factor);
-        }
-      }
-    }
-    final total = (withTotal && parts.length > 1) ? ' (${num2(qty)} $unitName)' : '';
-    return parts.join(' + ') + total;
-  }
+  String get searchText => '$name $category $barcode $partNo $brand $fitment $spec $shelf'.toLowerCase();
 
   /// تكلفة الشيكارة كاملة.
   double get bagCost => money(buyPrice * bagWeightKg);
@@ -170,14 +92,14 @@ class Product {
               : (unitLabel.isEmpty ? 'قطعة' : unitLabel);
 
   String get stockText =>
-      isBulk ? bagStockText(stock, bagWeightKg, withTotal: true, bag: bagName) : (hasUnits ? qtyText(stock, withTotal: true) : '${num2(stock)} $unitName');
+      isBulk ? bagStockText(stock, bagWeightKg, withTotal: true) : '${num2(stock)} $unitName';
 
   /// نسخة مختصرة للكروت الضيقة.
-  String get stockShort => isBulk ? bagStockText(stock, bagWeightKg, bag: bagName) : (hasUnits ? qtyText(stock) : '${num2(stock)} $unitName');
+  String get stockShort => isBulk ? bagStockText(stock, bagWeightKg) : '${num2(stock)} $unitName';
 
   /// اسم الوحدة اللي بيتباع بيها البند.
   String labelFor(String soldAs) {
-    if (soldAs == soldBag) return bagName;
+    if (soldAs == soldBag) return 'شيكارة';
     if (soldAs == soldKilo) return 'كجم';
     if (soldAs == soldMeter) return 'متر';
     return unitName;
@@ -191,7 +113,6 @@ class Product {
         image: image,
         sellMode: sellMode,
         unitLabel: unitLabel,
-        units: units,
         partNo: partNo,
         brand: brand,
         fitment: fitment,
@@ -204,7 +125,6 @@ class Product {
         sellPrice: sellPrice,
         bagWeightKg: bagWeightKg,
         bagPrice: bagPrice,
-        bagLabel: bagLabel,
         stock: stock ?? this.stock,
         buyPrice: buyPrice ?? this.buyPrice,
       );
@@ -217,7 +137,6 @@ class Product {
         'image': image,
         'sellMode': sellMode,
         'unitLabel': unitLabel,
-        'units': units.map((u) => u.toJson()).toList(),
         'partNo': partNo,
         'brand': brand,
         'fitment': fitment,
@@ -232,7 +151,6 @@ class Product {
         'sellPrice': sellPrice,
         'bagWeightKg': bagWeightKg,
         'bagPrice': bagPrice,
-        'bagLabel': bagLabel,
       };
 
   factory Product.fromJson(Map<String, dynamic> j) => Product(
@@ -243,9 +161,6 @@ class Product {
         image: j['image'] as String? ?? '',
         sellMode: j['sellMode'] as String? ?? modeUnit,
         unitLabel: j['unitLabel'] as String? ?? '',
-        units: ((j['units'] as List?) ?? const [])
-            .map((e) => ProductUnit.fromJson(e as Map<String, dynamic>))
-            .toList(),
         partNo: j['partNo'] as String? ?? '',
         brand: j['brand'] as String? ?? '',
         fitment: j['fitment'] as String? ?? '',
@@ -260,7 +175,6 @@ class Product {
         sellPrice: _d(j['sellPrice']),
         bagWeightKg: _d(j['bagWeightKg']),
         bagPrice: _d(j['bagPrice']),
-        bagLabel: j['bagLabel'] as String? ?? '',
       );
 }
 
@@ -274,52 +188,26 @@ class CartLine {
     required this.unitPrice,
     required this.unitCost,
     this.bagWeightKg = 0,
-    this.factor = 1,
-    this.unitLabel = '',
     this.note = '',
   });
 
   final int id, productId;
-  final String soldAs, note, unitLabel;
+  final String soldAs, note;
   double quantity;
 
   /// سعر وتكلفة الوحدة المباعة (للشيكارة: سعر وتكلفة الشيكارة).
   final double unitPrice, unitCost, bagWeightKg;
 
-  /// لو [soldAs] = pack: عدد الوحدات الأساسية جوه الوحدة المباعة (علبة = 20).
-  final double factor;
-
   double get lineTotal => money(unitPrice * quantity);
 
-  /// كام وحدة مخزن بتتخصم من كل وحدة بيع (شيكارة = وزنها، علبة/قاروصة = معاملها، غير كده 1).
-  double get stockFactor => soldAs == soldBag ? bagWeightKg : (soldAs == soldPack ? (factor > 0 ? factor : 1) : 1);
-
-  /// الكمية لازم تكون عدد صحيح (قطع، شكاير، علب...) مش كيلو أو متر.
-  bool get isWhole => soldAs == soldUnit || soldAs == soldBag || soldAs == soldPack;
-
-  /// الكمية [q] مسموحة؟ القطع والشكاير لازم أعداد صحيحة، والعلبة/القاروصة تقبل كسور
-  /// (نص قاروصة مثلاً) بشرط إن اللي هيتخصم من المخزن (الكمية × المعامل) يطلع عدد صحيح (قطع كاملة).
-  bool quantityOk(double q) {
-    if (soldAs == soldPack) {
-      final use = q * stockFactor;
-      return (use - use.roundToDouble()).abs() < 0.000001;
-    }
-    return !isWhole || q == q.roundToDouble();
-  }
-
-  /// اللي هيتخصم من المخزن (بوحدة التخزين).
-  double get stockUse => quantity * stockFactor;
-
-  String label(Product p) => (soldAs == soldPack && unitLabel.isNotEmpty) ? unitLabel : p.labelFor(soldAs);
+  /// اللي هيتخصم من المخزن (بالكيلو لو شيكارة).
+  double get stockUse => soldAs == soldBag ? quantity * bagWeightKg : quantity;
 }
 
 class SaleItem {
   final int productId;
   final String name, soldAs, unitLabel, note;
   final double quantity, sellPrice, buyPrice, bagWeightKg;
-
-  /// لو [soldAs] = pack: عدد الوحدات الأساسية جوه الوحدة المباعة.
-  final double factor;
 
   /// نسخة وقت البيع من رقم القطعة ومدة الضمان (بتتطبع على الفاتورة).
   final String partNo;
@@ -333,26 +221,13 @@ class SaleItem {
     this.soldAs = soldUnit,
     this.unitLabel = '',
     this.bagWeightKg = 0,
-    this.factor = 1,
     this.note = '',
     this.partNo = '',
     this.warrantyDays = 0,
   });
 
   double get lineTotal => money(sellPrice * quantity);
-  double get stockFactor => soldAs == soldBag ? bagWeightKg : (soldAs == soldPack ? (factor > 0 ? factor : 1) : 1);
-  bool get isWhole => soldAs == soldUnit || soldAs == soldBag || soldAs == soldPack;
-
-  /// الكمية [q] مسموحة؟ القطع والشكاير لازم أعداد صحيحة، والعلبة/القاروصة تقبل كسور
-  /// (نص قاروصة مثلاً) بشرط إن اللي هيتخصم من المخزن (الكمية × المعامل) يطلع عدد صحيح (قطع كاملة).
-  bool quantityOk(double q) {
-    if (soldAs == soldPack) {
-      final use = q * stockFactor;
-      return (use - use.roundToDouble()).abs() < 0.000001;
-    }
-    return !isWhole || q == q.roundToDouble();
-  }
-  double get stockUse => quantity * stockFactor;
+  double get stockUse => soldAs == soldBag ? quantity * bagWeightKg : quantity;
 
   SaleItem withQuantity(double q) => SaleItem(
         productId: productId,
@@ -363,7 +238,6 @@ class SaleItem {
         soldAs: soldAs,
         unitLabel: unitLabel,
         bagWeightKg: bagWeightKg,
-        factor: factor,
         note: note,
         partNo: partNo,
         warrantyDays: warrantyDays,
@@ -378,7 +252,6 @@ class SaleItem {
         'soldAs': soldAs,
         'unitLabel': unitLabel,
         'bagWeightKg': bagWeightKg,
-        if (factor != 1) 'factor': factor,
         'note': note,
         'partNo': partNo,
         'warrantyDays': warrantyDays,
@@ -393,7 +266,6 @@ class SaleItem {
         soldAs: j['soldAs'] as String? ?? soldUnit,
         unitLabel: j['unitLabel'] as String? ?? '',
         bagWeightKg: _d(j['bagWeightKg']),
-        factor: (j['factor'] as num?)?.toDouble() ?? 1,
         note: j['note'] as String? ?? '',
         partNo: j['partNo'] as String? ?? '',
         warrantyDays: _i(j['warrantyDays']),
@@ -408,21 +280,18 @@ class Sale {
   final int? customerId;
   final String customerName, customerPhone, cashier;
 
-  /// طريقة دفع المبلغ المدفوع (نقدي / فيزا / تحويل...) وملاحظة الفاتورة.
-  final String paymentMethod, note;
-
   /// null = اتدفعت بالكامل. لو أقل من الإجمالي يبقى الباقي دين على العميل.
   final double? paidAmount;
 
-  /// المدير فتح تعديل الفاتورة دي للموظف (مرة واحدة). بتتقفل لوحدها بعد أول تعديل.
+  /// المدير فتح تعديل الفاتورة دي للموظفين. بيتقفل لوحده بعد أول حفظ للتعديل.
   final bool editOpen;
 
-  /// اسم المدير اللي فتح التعديل.
-  final String editOpenBy;
-
   /// فايض المدفوع اللي اتحصّل تلقائي من دين سابق على نفس العميل (غير فاتورة النهارده).
-  /// للعرض على الفاتورة بس؛ مالوش علاقة بحساب [due] أو [paid] بتوع الفاتورة دي.
+  /// بيتخصم من مديونية العميل، ومالوش علاقة بـ [due] أو [paid] بتوع الفاتورة دي.
   final double oldDebtCollected;
+
+  /// طريقة الدفع للمدفوع (نقدي / فيزا / تحويل / محفظة) وملاحظة الفاتورة.
+  final String paymentMethod, note;
 
   const Sale({
     required this.number,
@@ -435,14 +304,12 @@ class Sale {
     this.cashier = '',
     this.paidAmount,
     this.editOpen = false,
-    this.editOpenBy = '',
+    this.oldDebtCollected = 0,
     this.paymentMethod = '',
     this.note = '',
-    this.oldDebtCollected = 0,
   });
 
-  /// نسخة بنفس الفاتورة مع فتح/قفل التعديل.
-  Sale withEditOpen(bool open, {String by = ''}) => Sale(
+  Sale withEditOpen(bool open) => Sale(
         number: number,
         date: date,
         items: items,
@@ -453,10 +320,9 @@ class Sale {
         cashier: cashier,
         paidAmount: paidAmount,
         editOpen: open,
-        editOpenBy: open ? by : '',
+        oldDebtCollected: oldDebtCollected,
         paymentMethod: paymentMethod,
         note: note,
-        oldDebtCollected: oldDebtCollected,
       );
 
   double get subtotal => money(items.fold<double>(0, (s, i) => s + i.lineTotal));
@@ -479,10 +345,9 @@ class Sale {
         'cashier': cashier,
         'paidAmount': paidAmount,
         'editOpen': editOpen,
-        'editOpenBy': editOpenBy,
+        'oldDebtCollected': oldDebtCollected,
         'paymentMethod': paymentMethod,
         'note': note,
-        'oldDebtCollected': oldDebtCollected,
       };
 
   factory Sale.fromJson(Map<String, dynamic> j) => Sale(
@@ -495,11 +360,10 @@ class Sale {
         customerPhone: j['customerPhone'] as String? ?? '',
         cashier: j['cashier'] as String? ?? '',
         paidAmount: (j['paidAmount'] as num?)?.toDouble(),
-        editOpen: j['editOpen'] as bool? ?? false,
-        editOpenBy: j['editOpenBy'] as String? ?? '',
+        editOpen: j['editOpen'] == true,
+        oldDebtCollected: _d(j['oldDebtCollected']),
         paymentMethod: j['paymentMethod'] as String? ?? '',
         note: j['note'] as String? ?? '',
-        oldDebtCollected: _d(j['oldDebtCollected']),
       );
 }
 
@@ -510,14 +374,15 @@ class Purchase {
 
   /// سعر الوحدة المشتراة (للشيكارة: سعر الشيكارة).
   final double price, bagWeightKg;
-
-  /// لو [unit] = pack: عدد الوحدات الأساسية جوه الوحدة المشتراة.
-  final double factor;
   final DateTime date;
   final int? supplierId;
 
   /// null = اتدفع بالكامل للمورد.
   final double? paidAmount;
+
+  /// فايض المدفوع اللي اتسدّد تلقائي من دين سابق للمورد ده (غير مشتريات النهارده).
+  /// بيتخصم من المستحق للمورد، ومالوش علاقة بـ [due] أو [paid] بتوع العملية دي.
+  final double oldDebtPaid;
   const Purchase({
     required this.id,
     required this.productId,
@@ -528,16 +393,16 @@ class Purchase {
     this.unit = soldUnit,
     this.unitLabel = '',
     this.bagWeightKg = 0,
-    this.factor = 1,
     this.supplierId,
     this.paidAmount,
+    this.oldDebtPaid = 0,
   });
   double get total => money(price * quantity);
   double get paid => paidAmount ?? total;
   double get due => money(total - paid) < 0 ? 0 : money(total - paid);
 
   /// اللي اتضاف للمخزن فعلاً.
-  double get stockAdded => unit == soldBag ? quantity * bagWeightKg : (unit == soldPack ? quantity * (factor > 0 ? factor : 1) : quantity);
+  double get stockAdded => unit == soldBag ? quantity * bagWeightKg : quantity;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -549,9 +414,9 @@ class Purchase {
         'unit': unit,
         'unitLabel': unitLabel,
         'bagWeightKg': bagWeightKg,
-        if (factor != 1) 'factor': factor,
         'supplierId': supplierId,
         'paidAmount': paidAmount,
+        'oldDebtPaid': oldDebtPaid,
       };
 
   factory Purchase.fromJson(Map<String, dynamic> j) => Purchase(
@@ -564,9 +429,9 @@ class Purchase {
         unit: j['unit'] as String? ?? soldUnit,
         unitLabel: j['unitLabel'] as String? ?? '',
         bagWeightKg: _d(j['bagWeightKg']),
-        factor: (j['factor'] as num?)?.toDouble() ?? 1,
         supplierId: (j['supplierId'] as num?)?.toInt(),
         paidAmount: (j['paidAmount'] as num?)?.toDouble(),
+        oldDebtPaid: _d(j['oldDebtPaid']),
       );
 }
 
@@ -651,19 +516,21 @@ class AppSettings {
   bool alertsOn;
   int alertHour;
 
-  /// ملخصات شهور قديمة اتأرشفت قبل ما الأرشفة تتشال (للعرض بس، مبقاش بيتضاف عليها حاجة).
+  /// الأرشفة التلقائية: ملخصات الشهور اللي اتأرشفت، وآخر تاريخ قطع اتنفّذ (yyyy-MM-dd أو فاضي).
   List<MonthSummary> archive;
+  String archiveCutoff;
   AppSettings({
     this.darkMode = false,
-    this.storeName = 'العز للدخان',
+    this.storeName = 'HAZEM&KAREEM',
     this.thanksText = 'شكراً لتعاملكم معنا',
     this.storeAddress = '',
     this.storePhone = '',
-    this.companyLine = 'شركة الشرقية - ايسترن كومباني',
+    this.companyLine = '',
     this.storeLogo = '',
     this.alertsOn = true,
     this.alertHour = 8,
     List<MonthSummary>? archive,
+    this.archiveCutoff = '',
   }) : archive = archive ?? [];
   Map<String, dynamic> toJson() => {
         'darkMode': darkMode,
@@ -676,14 +543,15 @@ class AppSettings {
         'alertsOn': alertsOn,
         'alertHour': alertHour,
         'archive': archive.map((e) => e.toJson()).toList(),
+        'archiveCutoff': archiveCutoff,
       };
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
         darkMode: j['darkMode'] as bool? ?? false,
-        storeName: j['storeName'] as String? ?? 'العز للدخان',
+        storeName: j['storeName'] as String? ?? 'HAZEM&KAREEM',
         thanksText: j['thanksText'] as String? ?? 'شكراً لتعاملكم معنا',
         storeAddress: j['storeAddress'] as String? ?? '',
         storePhone: j['storePhone'] as String? ?? '',
-        companyLine: j['companyLine'] as String? ?? 'شركة الشرقية - ايسترن كومباني',
+        companyLine: j['companyLine'] as String? ?? '',
         storeLogo: j['storeLogo'] as String? ?? '',
         alertsOn: j['alertsOn'] as bool? ?? true,
         alertHour: ((j['alertHour'] as num?)?.toInt() ?? 8).clamp(0, 23),
@@ -691,6 +559,7 @@ class AppSettings {
           for (final e in (j['archive'] as List? ?? const []))
             MonthSummary.fromJson((e as Map).cast<String, dynamic>()),
         ],
+        archiveCutoff: j['archiveCutoff'] as String? ?? '',
       );
 }
 

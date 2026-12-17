@@ -171,7 +171,7 @@ final List<SyncCollection> syncCollections = [
     upsert: (d, j) => _put<SupplierDebtAdd>(d.supplierDebtAdds, SupplierDebtAdd.fromJson(j), (x) => x.id),
     remove: (d, id) => d.supplierDebtAdds.removeWhere((x) => x.id == id),
     clear: (d) => d.supplierDebtAdds.clear(),
-    managerOnly: true,
+    attributed: true,
   ),
   SyncCollection(
     name: 'supplierPayments',
@@ -203,6 +203,7 @@ Map<String, dynamic> syncSettingsJson(AppSettings s) => {
       'alertsOn': s.alertsOn,
       'alertHour': s.alertHour,
       'archive': s.archive.map((e) => e.toJson()).toList(),
+      'archiveCutoff': s.archiveCutoff,
     };
 
 void applySyncSettings(AppSettings s, Map<String, dynamic> j) {
@@ -221,6 +222,7 @@ void applySyncSettings(AppSettings s, Map<String, dynamic> j) {
         if (e is Map) MonthSummary.fromJson(e.cast<String, dynamic>()),
     ];
   }
+  s.archiveCutoff = j['archiveCutoff'] as String? ?? s.archiveCutoff;
 }
 
 enum ChangeKind { create, update, delete }

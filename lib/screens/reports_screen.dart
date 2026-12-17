@@ -19,26 +19,25 @@ class ReportsScreen extends StatefulWidget {
 
 class _ReportsScreenState extends State<ReportsScreen> {
   String _query = '';
-  DateTimeRange? _range; // فلتر بالتاريخ (من - إلى)، فاضي = كل السنين
-  int _limit = 100; // عدد الفواتير المعروضة، وزرار "عرض المزيد" بيزوّده
+  DateTimeRange? _range;
+  int _limit = 50;
 
-  String _day(DateTime d) => arabicDigits('${d.day}/${d.month}/${d.year}');
+  static String _dText(DateTime d) => arabicDigits('${d.day}/${d.month}/${d.year}');
 
   Future<void> _pickRange() async {
     final now = DateTime.now();
-    final all = widget.store.data.sales;
-    final first = all.isEmpty ? DateTime(now.year - 1) : all.map((x) => x.date).reduce((a, b) => a.isBefore(b) ? a : b);
-    final r = await showDateRangePicker(
+    final picked = await showDateRangePicker(
       context: context,
-      firstDate: DateTime(first.year, 1, 1),
-      lastDate: DateTime(now.year + 1, 12, 31),
+      firstDate: DateTime(2020),
+      lastDate: DateTime(now.year, now.month, now.day + 1),
       initialDateRange: _range,
-      helpText: 'اختار فترة الفواتير',
+      helpText: 'اختار الفترة',
+      saveText: 'تطبيق',
     );
-    if (r != null) {
+    if (picked != null) {
       setState(() {
-        _range = r;
-        _limit = 100;
+        _range = picked;
+        _limit = 50;
       });
     }
   }
@@ -174,8 +173,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final d = store.data;
     final manager = store.user?.isManager ?? false;
     final q = _query.toLowerCase();
-    final from = _range == null ? null : DateTime(_range!.start.year, _range!.start.month, _range!.start.day);
-    final to = _range == null ? null : DateTime(_range!.end.year, _range!.end.month, _range!.end.day + 1);
+    final range = _range;
+    final from = range == null ? null : DateTime(range.start.year, range.start.month, range.start.day);
+    final to = range == null ? null : DateTime(range.end.year, range.end.month, range.end.day + 1);
     final matched = d.sales.where((s) {
       if (from != null && s.date.isBefore(from)) return false;
       if (to != null && !s.date.isBefore(to)) return false;
@@ -183,12 +183,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
       return invoiceLabel(s.number).toLowerCase().contains(q) ||
           '${s.number}'.contains(q) ||
           s.customerName.toLowerCase().contains(q) ||
-          s.customerPhone.contains(q) ||
-          s.items.any((i) => i.name.toLowerCase().contains(q));
+          s.customerPhone.contains(q);
     }).toList()
-      ..sort((a, b) => b.date.compareTo(a.date)); // الأحدث أولاً
+      ..sort((a, b) => b.date.compareTo(a.date));
     final invoices = matched.take(_limit).toList();
-    final matchedTotal = money(matched.fold<double>(0, (a, x) => a + x.total));
 
     return ListView(
       padding: const EdgeInsets.all(12),
@@ -222,39 +220,40 @@ class _ReportsScreenState extends State<ReportsScreen> {
         TextField(
           onChanged: (v) => setState(() {
             _query = v.trim();
-            _limit = 100;
+            _limit = 50;
           }),
           decoration: const InputDecoration(
-            hintText: 'بحث برقم الفاتورة أو اسم العميل أو المنتج',
+            hintText: 'بحث برقم الفاتورة أو اسم العميل أو رقم التليفون',
             prefixIcon: Icon(Icons.search),
           ),
         ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _pickRange,
+              icon: const Icon(Icons.date_range),
+              label: Text(range == null ? 'بحث بالتاريخ (اختار الفترة)' : '${_dText(range.start)}  -  ${_dText(range.end)}'),
+            ),
+            if (range != null)
+              TextButton.icon(
+                onPressed: () => setState(() {
+                  _range = null;
+                  _limit = 50;
+                }),
+                icon: const Icon(Icons.close),
+                label: const Text('مسح التاريخ'),
+              ),
+          ],
+        ),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _pickRange,
-                icon: const Icon(Icons.date_range, size: 18),
-                label: Text(_range == null ? 'كل السنين - اختار فترة' : '${_day(_range!.start)}  ←  ${_day(_range!.end)}'),
-              ),
-              if (_range != null)
-                TextButton.icon(
-                  onPressed: () => setState(() {
-                    _range = null;
-                    _limit = 100;
-                  }),
-                  icon: const Icon(Icons.close, size: 18),
-                  label: const Text('إلغاء الفلتر'),
-                ),
-              Text(
-                '${arabicDigits('${matched.length}')} فاتورة${manager ? ' • إجمالي ${egp(matchedTotal)}' : ''}',
-                style: TextStyle(fontSize: 12.5, color: Theme.of(context).hintColor),
-              ),
-            ],
+          child: Text(
+            'عدد الفواتير: ${matched.length}  •  إجمالي: ${egp(matched.fold<double>(0, (a, s) => a + s.total))}',
+            style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ),
         if (invoices.isEmpty) const EmptyState('لا توجد فواتير'),
@@ -292,8 +291,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     ),
                   if (s.editOpen)
                     Text(
-                      'التعديل مفتوح للموظف${s.editOpenBy.isEmpty ? '' : ' بواسطة ${s.editOpenBy}'} (مرة واحدة)',
-                      style: TextStyle(color: Colors.green.shade700, fontWeight: FontWeight.w700),
+                      'التعديل مفتوح للموظفين على الفاتورة دي',
+                      style: TextStyle(color: Colors.blue.shade800, fontWeight: FontWeight.w700),
                     ),
                   if (s.isCredit)
                     Text(
@@ -310,37 +309,28 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     children: [
                       TextButton.icon(
                         onPressed: () => showInvoice(context, store, s),
-                        icon: const Icon(Icons.print),
-                        label: const Text('طباعة'),
+                        icon: const Icon(Icons.receipt_long),
+                        label: const Text('فتح الفاتورة / طباعة'),
                       ),
-                      // الموظف: يعدّل بس لو المدير فاتح له التعديل على الفاتورة دي، غير كده بيطلب من المدير.
                       if (!manager)
-                        s.editOpen
-                            ? TextButton.icon(
-                                icon: const Icon(Icons.edit, color: Colors.green),
-                                label: const Text('تعديل (مفتوح من المدير)'),
-                                onPressed: () => showDialog<void>(
-                                  context: context,
-                                  builder: (_) => _EditInvoiceDialog(store: store, sale: s),
-                                ),
-                              )
-                            : TextButton.icon(
-                                icon: const Icon(Icons.lock_outline),
-                                label: const Text('تعديل'),
-                                onPressed: () => toast(
-                                  context,
-                                  'تعديل الفاتورة للمدير بس. اطلب من المدير يفتح لك التعديل على الفاتورة دي',
-                                  error: true,
-                                ),
-                              ),
+                        TextButton.icon(
+                          icon: Icon(s.editOpen ? Icons.edit : Icons.lock_outline),
+                          label: Text(s.editOpen ? 'تعديل (مفتوح من المدير)' : 'التعديل للمدير بس'),
+                          onPressed: s.editOpen
+                              ? () => showDialog<void>(
+                                    context: context,
+                                    builder: (_) => _EditInvoiceDialog(store: store, sale: s),
+                                  )
+                              : () => toast(context, 'اطلب من المدير يفتح لك تعديل الفاتورة دي'),
+                        ),
                       if (manager) ...[
                         TextButton.icon(
-                          icon: Icon(s.editOpen ? Icons.lock : Icons.lock_open),
-                          label: Text(s.editOpen ? 'قفل التعديل' : 'فتح التعديل للموظف'),
+                          icon: Icon(s.editOpen ? Icons.lock_open : Icons.lock_outline),
+                          label: Text(s.editOpen ? 'قفل التعديل' : 'فتح تعديل للموظفين'),
                           onPressed: () => guard(
                             context,
-                            () => store.mutate((d) => s.editOpen ? d.closeSaleEdit(s.number) : d.openSaleEdit(s.number)),
-                            s.editOpen ? 'تم قفل التعديل على الفاتورة' : 'تم فتح التعديل على الفاتورة لمرة واحدة',
+                            () => store.mutate((d) => d.setSaleEditOpen(s.number, !s.editOpen)),
+                            s.editOpen ? 'تم قفل التعديل' : 'تم فتح التعديل للموظفين على الفاتورة دي',
                           ),
                         ),
                         TextButton.icon(
@@ -384,11 +374,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ),
         if (matched.length > invoices.length)
           Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: OutlinedButton.icon(
-              onPressed: () => setState(() => _limit += 100),
-              icon: const Icon(Icons.expand_more),
-              label: Text('عرض المزيد (باقي ${arabicDigits('${matched.length - invoices.length}')} فاتورة)'),
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Center(
+              child: OutlinedButton(
+                onPressed: () => setState(() => _limit += 50),
+                child: Text('عرض المزيد (${matched.length - invoices.length} فاتورة كمان)'),
+              ),
             ),
           ),
       ],
@@ -432,7 +423,12 @@ class _EditInvoiceDialogState extends State<_EditInvoiceDialog> {
     final ok = guard(
       context,
       () => widget.store.mutate(
-        (d) => d.editSale(widget.sale.number, quantities.cast<double>(), discount),
+        (d) => d.editSale(
+          widget.sale.number,
+          quantities.cast<double>(),
+          discount,
+          byManager: widget.store.user?.isManager ?? false,
+        ),
       ),
       'تم حفظ تعديلات الفاتورة',
     );

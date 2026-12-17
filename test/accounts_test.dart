@@ -54,7 +54,6 @@ void main() {
 
   test('حذف فاتورة عليها مرتجع: المخزون والدين يترجعوا صح والمرتجع يتحذف معاها', () {
     final d = PosData.sample();
-    d.actorIsManager = true;
     final before = d.product(1)!.stock;
     final s = d.completeSale([unitLine(d, 1, 3)], customerName: 'عميل', paid: 100); // 240، دين 140
     final cid = s.customerId!;
@@ -76,6 +75,21 @@ void main() {
     expect(d.returnsOfDay(DateTime.now()), 80);
     expect(d.salesOfDay(DateTime.now()), 160);
     expect(d.qtyOfDay(DateTime.now()), 2);
+  });
+
+  test('previewSale: معاينة من غير ما يتغيّر مخزون ولا رقم فاتورة ولا عملاء', () {
+    final d = PosData.sample();
+    final stock = d.product(1)!.stock;
+    final next = d.nextInvoice;
+    final customers = d.customers.length;
+    final draft = d.previewSale([unitLine(d, 1, 3)], customerName: 'جديد', paid: 100);
+    expect(draft.number, next);
+    expect(draft.due, 140);
+    expect(d.product(1)!.stock, stock);
+    expect(d.nextInvoice, next);
+    expect(d.sales, isEmpty);
+    expect(d.customers.length, customers);
+    expect(() => d.previewSale([unitLine(d, 1, 3)], paid: 100), throwsA(isA<PosException>())); // أجل من غير عميل
   });
 
   test('تقرير المبيعات بيخصم المرتجعات', () {
@@ -118,7 +132,6 @@ void main() {
     expect(back.expenses.length, 1);
     expect(back.customerDebt(s.customerId!), 110);
   });
-
   test('عميل جديد بمديونية سابقة: الدين يظهر والسداد ينزّله', () {
     final d = PosData.sample();
     d.saveCustomer(const Customer(id: 900, name: 'عميل قديم', page: '12', openingBalance: 500));
@@ -140,13 +153,11 @@ void main() {
   test('الحد الأقصى للدين: البيع بالأجل اللي يعدّيه يترفض', () {
     final d = PosData.sample();
     d.saveCustomer(const Customer(id: 901, name: 'محدود', creditLimit: 300, openingBalance: 100));
-    // فاتورة 240 كلها آجل: الدين يبقى 340 وده أكبر من 300
+    final s = d.completeSale([unitLine(d, 1, 1)], customerId: 901, paid: 0); // 80: الدين يبقى 180 مسموح
+    expect(s.due, 80);
+    expect(d.customerDebt(901), 180);
     expect(() => d.completeSale([unitLine(d, 1, 3)], customerId: 901, paid: 0), throwsA(isA<PosException>()));
     expect(() => d.previewSale([unitLine(d, 1, 3)], customerId: 901, paid: 0), throwsA(isA<PosException>()));
-    expect(d.sales, isEmpty); // الرفض ما سجّلش حاجة
-    final s = d.completeSale([unitLine(d, 1, 2)], customerId: 901, paid: 0); // 160: الدين 260 مسموح
-    expect(s.due, 160);
-    expect(d.customerDebt(901), 260);
   });
 
   test('مبيعات وأرباح الوردية تتصفر بعد قفل الوردية وتبدأ من جديد', () {
@@ -163,54 +174,8 @@ void main() {
     d.completeSale([unitLine(d, 1, 1)], cashier: 'sara');
     expect(d.shiftTotals('sara').sales, 80);
   });
-  test('فايض المدفوع عن قيمة الفاتورة بيتحصّل تلقائي من الدين السابق (جزئي)', () {
-    final d = PosData.sample();
-    d.saveCustomer(const Customer(id: 950, name: 'سامي', openingBalance: 100));
-    final s = d.completeSale([unitLine(d, 1, 2)], customerId: 950, paid: 180); // net=160، فايض=20
-    expect(s.due, 0);
-    expect(s.oldDebtCollected, 20);
-    expect(d.customerDebt(950), 80); // 100 - 20
-    expect(d.payments.first.customerId, 950);
-    expect(d.payments.first.amount, 20);
-  });
 
-  test('فايض المدفوع لو أكبر من الدين السابق بيتحصّل منه بس، والباقي مش بيتسجل كدين سالب', () {
-    final d = PosData.sample();
-    d.saveCustomer(const Customer(id: 951, name: 'منى', openingBalance: 30));
-    final s = d.completeSale([unitLine(d, 1, 2)], customerId: 951, paid: 250); // net=160، فايض=90
-    expect(s.oldDebtCollected, 30); // الدين كله بس، الباقي (60) فكة للعميل
-    expect(d.customerDebt(951), 0);
-  });
-
-  test('previewSale بيحسب الفايض للعرض بس من غير ما يسجل دفعة أو يغيّر دين العميل', () {
-    final d = PosData.sample();
-    d.saveCustomer(const Customer(id: 952, name: 'كريم', openingBalance: 100));
-    final paymentsBefore = d.payments.length;
-    final draft = d.previewSale([unitLine(d, 1, 2)], customerId: 952, paid: 180);
-    expect(draft.oldDebtCollected, 20);
-    expect(d.payments.length, paymentsBefore); // مفيش دفعة اتسجلت فعلاً
-    expect(d.customerDebt(952), 100); // الدين لسه زي ما هو
-  });
-
-  test('مورد جديد بمبلغ مستحق سابق: يظهر في supplierBalance والدفع ينزّله', () {
-    final d = PosData.sample();
-    d.saveSupplier(const Supplier(id: 960, name: 'مورد قديم', openingBalance: 400));
-    expect(d.supplierBalance(960), 400);
-    d.addSupplierPayment(960, 150);
-    expect(d.supplierBalance(960), 250);
-  });
-
-  test('تعديل مورد: المبلغ السابق مبيتغيّرش إلا لو setOpening', () {
-    final d = PosData.sample();
-    d.saveSupplier(const Supplier(id: 961, name: 'م', openingBalance: 100));
-    d.saveSupplier(const Supplier(id: 961, name: 'م', openingBalance: 999));
-    expect(d.supplierBalance(961), 100);
-    d.saveSupplier(const Supplier(id: 961, name: 'م', openingBalance: 300), setOpening: true);
-    expect(d.supplierBalance(961), 300);
-  });
-
-
-  test('إضافة دين يدوي بيزوّد المديونية وبيتحفظ ويتسجل في الدفعات بعد كده', () {
+  test('إضافة دين يدوي بيزوّد المديونية وبيتحفظ', () {
     final d = PosData.sample();
     d.saveCustomer(const Customer(id: 960, name: 'حسام', openingBalance: 900));
     d.addDebt(960, 250, note: 'فاتورة منسية');
@@ -221,6 +186,16 @@ void main() {
     final back = PosData.fromJson(d.toJson());
     expect(back.customerDebt(960), 1000);
     expect(back.debtAdds.single.note, 'فاتورة منسية');
+  });
+
+  test('طريقة الدفع والملاحظة بتتسجل في الفاتورة وبتتحفظ', () {
+    final d = PosData.sample();
+    final s = d.completeSale([unitLine(d, 1, 1)], paymentMethod: 'فيزا', note: '  توصيل بكرة  ');
+    expect(s.paymentMethod, 'فيزا');
+    expect(s.note, 'توصيل بكرة');
+    final back = PosData.fromJson(d.toJson());
+    expect(back.sales.first.paymentMethod, 'فيزا');
+    expect(back.sales.first.note, 'توصيل بكرة');
   });
 
   test('إضافة دين يدوي للمورد بيزوّد المستحق وبيتحفظ ومعاه الحذف محمي', () {
@@ -234,22 +209,5 @@ void main() {
     final back = PosData.fromJson(d.toJson());
     expect(back.supplierBalance(970), 300);
     expect(() => back.deleteSupplier(970), throwsA(isA<PosException>()));
-  });
-
-  test('نص قاروصة مسموح لو طلع قطع كاملة، والقطعة الواحدة لازم عدد صحيح', () {
-    CartLine line(String soldAs, double factor) => CartLine(
-          id: 1,
-          productId: 1,
-          soldAs: soldAs,
-          quantity: 1,
-          unitPrice: 10,
-          unitCost: 5,
-          factor: factor,
-        );
-    expect(line(soldPack, 200).quantityOk(0.5), isTrue); // نص قاروصة = 100 سيجارة
-    expect(line(soldPack, 20).quantityOk(0.25), isTrue); // ربع علبة = 5 سجائر
-    expect(line(soldPack, 3).quantityOk(0.5), isFalse); // 1.5 قطعة مينفعش
-    expect(line(soldUnit, 1).quantityOk(0.5), isFalse); // نص سيجارة مينفعش
-    expect(line(soldUnit, 1).quantityOk(3), isTrue);
   });
 }

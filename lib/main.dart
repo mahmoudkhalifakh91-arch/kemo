@@ -4,8 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'auth.dart';
-import 'config.dart';
-import 'local_auth.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'store.dart';
@@ -15,7 +13,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   AuthService? auth;
   try {
-    auth = offlineMode ? await LocalAuthService.init() : await AuthService.init();
+    auth = await AuthService.init();
   } catch (_) {
     auth = null; // التطبيق يفتح، لكن تسجيل الدخول مش هيشتغل
   }
@@ -30,7 +28,7 @@ class PosApp extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: store,
         builder: (context, _) => MaterialApp(
-          title: 'العز للدخان',
+          title: 'HAZEM&KAREEM',
           debugShowCheckedModeBanner: false,
           theme: buildTheme(Brightness.light),
           darkTheme: buildTheme(Brightness.dark),

@@ -12,7 +12,7 @@ import 'notify_stub.dart' if (dart.library.js_interop) 'notify_web.dart' as noti
 const _alertKey = 'khalifa_pos_alert_state_v1';
 const _remoteKey = 'khalifa_pos_remote_alert_state_v1';
 
-String limitText(Product p, double v) => p.isBulk ? bagStockText(v, p.bagWeightKg, withTotal: true, bag: p.bagName) : p.qtyText(v, withTotal: true);
+String limitText(Product p, double v) => p.isBulk ? bagStockText(v, p.bagWeightKg, withTotal: true) : '${num2(v)} ${p.unitName}';
 
 /// منطق إشعارات المخزون:
 /// - الحد الأقصى: إشعار مرة واحدة لما الصنف يوصله، ولا يتكرر إلا لو نزل تحته ووصله تاني.

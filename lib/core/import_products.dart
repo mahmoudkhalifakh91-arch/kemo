@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 
+import 'auto_parts.dart';
 import 'format.dart';
 import 'models.dart';
 import 'pos_data.dart';
@@ -25,10 +26,10 @@ const importTemplateHeader = [
 ];
 
 const importTemplateRows = [
-  ['كليوباترا بوكس', 'سجاير', '', 'قطعة', 'علبة', '200', '70', '75', '20', '0', '', ''],
-  ['سائل فيب 30 مل', 'فيب', '', 'قطعة', 'قاروصة', '30', '120', '160', '5', '0', '', ''],
-  ['معسل الفخامة تفاحتين', 'معسل', '', 'كيلو', '', '15', '300', '380', '2', '0', '', ''],
-  ['فحم شيشة', 'فحم', '', 'شيكارة', '', '40', '400', '500', '5', '0', '10', ''],
+  ['مفتاح كهرباء', 'كهرباء', '6221234567890', 'قطعة', 'قطعة', '50', '25', '40', '5', '0', '', ''],
+  ['كابل نحاس 2.5', 'كهرباء', '', 'متر', '', '200', '12', '18', '20', '0', '', ''],
+  ['مسامير 3 بوصة', 'حدايد', '', 'كيلو', '', '80', '30', '45', '10', '0', '', ''],
+  ['أسمنت أسود', 'مواد بناء', '', 'شيكارة', '', '40', '180', '210', '5', '0', '50', ''],
 ];
 
 // ---------------------------------------------------------------- قراءة الملف
@@ -379,7 +380,7 @@ ImportPreview parseProducts(List<List<String>> table, PosData data) {
               brand: brand,
               fitment: fitment,
               spec: spec,
-              condition: condition,
+              condition: normalizeCondition(condition),
               shelf: shelf,
               warrantyDays: warrantyDays,
               stock: money(bags * w),
@@ -409,7 +410,7 @@ ImportPreview parseProducts(List<List<String>> table, PosData data) {
               brand: brand,
               fitment: fitment,
               spec: spec,
-              condition: condition,
+              condition: normalizeCondition(condition),
               shelf: shelf,
               warrantyDays: warrantyDays,
               stock: stock,

@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../config.dart';
-
 import '../core/format.dart';
 import '../core/pos_data.dart' show PosException;
 import '../store.dart';
@@ -17,12 +15,10 @@ class SyncCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final sync = store.sync;
     if (sync == null) {
-      return Card(
+      return const Card(
         child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Text(offlineMode
-              ? 'النسخة دي بتشتغل أوفلاين: البيانات محفوظة على الجهاز ده بس. لنقلها لجهاز تاني استخدم «نسخ احتياطي» و«استرجاع نسخة».'
-              : 'المزامنة مش متاحة (Firebase مش متوصل).'),
+          padding: EdgeInsets.all(14),
+          child: Text('المزامنة مش متاحة (Firebase مش متوصل).'),
         ),
       );
     }

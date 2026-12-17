@@ -9,8 +9,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'alerts.dart';
 import 'auth.dart';
-import 'config.dart';
-import 'core/format.dart' show num2;
 import 'core/models.dart';
 import 'core/pos_data.dart';
 import 'push.dart';
@@ -39,7 +37,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
     }
     final store = PosStore._(prefs, data, error);
     store.auth = auth;
-    if (auth != null && !offlineMode) store.sync = SyncEngine(prefs, auth, store);
+    if (auth != null) store.sync = SyncEngine(prefs, auth, store);
     // المستخدم المحفوظ من آخر دخول (بيشتغل من غير نت)، وبنراجعه مع السيرفر في الخلفية.
     store.user = auth?.restoreUser();
     if (store.user != null) {
@@ -102,7 +100,6 @@ class PosStore extends ChangeNotifier implements SyncHost {
 
   T mutate<T>(T Function(PosData d) action) {
     data.actor = user?.username ?? '';
-    data.actorIsManager = user?.isManager ?? false;
     final result = action(data);
     _trimCart();
     sync?.capture();
@@ -148,8 +145,8 @@ class PosStore extends ChangeNotifier implements SyncHost {
         continue;
       }
       if (l.stockUse > remaining + 0.0001) {
-        final q = l.stockFactor != 1
-            ? (l.stockFactor > 0 ? (remaining / l.stockFactor + 0.0000001).floorToDouble() : 0.0)
+        final q = l.soldAs == soldBag
+            ? (l.bagWeightKg > 0 ? (remaining / l.bagWeightKg).floorToDouble() : 0.0)
             : money(remaining);
         if (q <= 0) {
           cart.remove(l);
@@ -169,14 +166,14 @@ class PosStore extends ChangeNotifier implements SyncHost {
       cart.remove(l);
     } else {
       final q = money(quantity);
-      if (!l.quantityOk(q)) {
-        throw PosException(l.soldAs == soldPack ? 'الكمية دي مينفعش (لازم تطلع قطع كاملة)' : 'الكمية لازم تكون رقم صحيح');
+      if ((l.soldAs == soldUnit || l.soldAs == soldBag) && q != q.roundToDouble()) {
+        throw PosException('الكمية لازم تكون رقم صحيح');
       }
       final p = data.product(l.productId);
       if (p == null) {
         cart.remove(l);
       } else {
-        final use = q * l.stockFactor;
+        final use = l.soldAs == soldBag ? q * l.bagWeightKg : q;
         _ensureStock(p, reservedStock(p.id, exceptLine: l.id) + use);
         l.quantity = q;
       }
@@ -190,11 +187,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
   void addToCart(int productId) {
     final p = data.product(productId);
     if (p == null) return;
-    if (p.isBulk) throw PosException('حدد الوزن أو عدد العبوات أولاً');
-    if (p.hasUnits) {
-      addUnitLine(p, p.sellUnits.first, 1);
-      return;
-    }
+    if (p.isBulk) throw PosException('حدد الوزن أو عدد الشكائر أولاً');
     final soldAs = p.isMeter ? soldMeter : (p.isKilo ? soldKilo : soldUnit);
     _ensureStock(p, reservedStock(p.id) + 1);
     final existing = cart.where((l) => l.productId == p.id && l.soldAs == soldAs).firstOrNull;
@@ -211,75 +204,6 @@ class PosStore extends ChangeNotifier implements SyncHost {
           unitCost: p.buyPrice,
         ),
       );
-    }
-    notifyListeners();
-  }
-
-  /// إضافة بند بوحدة بيع معيّنة من وحدات المنتج (قاروصة / علبة / سيجارة).
-  /// [unit] معاملها 1 = الوحدة الأساسية.
-  void addUnitLine(Product p, SellUnit unit, double qty) {
-    if (!qty.isFinite || qty <= 0) throw PosException('ادخل كمية صحيحة');
-    qty = money(qty);
-    // القطع بتتباع أعداد صحيحة، والعلبة/القاروصة تقبل نص وربع بشرط يطلع عدد قطع كامل
-    final use = qty * unit.factor;
-    if ((use - use.roundToDouble()).abs() > 0.000001) {
-      throw PosException(unit.isBase
-          ? 'ادخل كمية صحيحة (عدد صحيح)'
-          : 'الكمية دي مينفعش بـ${unit.name} (لازم تطلع قطع كاملة: ${num2(unit.factor)} ${p.unitName} في ال${unit.name})');
-    }
-    _ensureStock(p, reservedStock(p.id) + qty * unit.factor);
-    final soldAs = unit.isBase ? soldUnit : soldPack;
-    final existing = cart
-        .where((l) => l.productId == p.id && l.soldAs == soldAs && l.stockFactor == unit.factor && l.note.isEmpty)
-        .firstOrNull;
-    if (existing != null) {
-      existing.quantity = money(existing.quantity + qty);
-    } else {
-      cart.add(
-        CartLine(
-          id: ++_lineSeq,
-          productId: p.id,
-          soldAs: soldAs,
-          quantity: qty,
-          unitPrice: unit.price,
-          unitCost: unit.cost,
-          factor: unit.isBase ? 1 : unit.factor,
-          unitLabel: unit.name,
-        ),
-      );
-    }
-    notifyListeners();
-  }
-
-  /// تغيير وحدة بند في السلة (مثلاً من علبة لقاروصة) مع الاحتفاظ بنفس العدد.
-  void changeLineUnit(int lineId, SellUnit unit) {
-    final l = _lineById(lineId);
-    if (l == null) return;
-    final p = data.product(l.productId);
-    if (p == null) return;
-    final idx = cart.indexOf(l);
-    final useQ = l.quantity * unit.factor;
-    if ((useQ - useQ.roundToDouble()).abs() > 0.000001) {
-      throw PosException('الكمية ${num2(l.quantity)} مينفعش تتحول لـ${unit.name} (لازم تطلع قطع كاملة)');
-    }
-    final reserved = reservedStock(p.id, exceptLine: l.id);
-    _ensureStock(p, reserved + l.quantity * unit.factor);
-    final soldAs = unit.isBase ? soldUnit : soldPack;
-    cart[idx] = CartLine(
-      id: l.id,
-      productId: p.id,
-      soldAs: soldAs,
-      quantity: l.quantity,
-      unitPrice: unit.price,
-      unitCost: unit.cost,
-      factor: unit.isBase ? 1 : unit.factor,
-      unitLabel: unit.name,
-    );
-    // لو فيه بند تاني بنفس الوحدة ندمجهم
-    final other = cart.where((x) => x.id != l.id && x.productId == p.id && x.soldAs == soldAs && x.stockFactor == unit.factor && x.note.isEmpty).firstOrNull;
-    if (other != null) {
-      other.quantity = money(other.quantity + l.quantity);
-      cart.removeAt(idx);
     }
     notifyListeners();
   }
@@ -421,14 +345,6 @@ class PosStore extends ChangeNotifier implements SyncHost {
     _syncPush();
   }
 
-  /// إنشاء حساب المدير الأول (نسخة الأوفلاين) ودخوله علطول.
-  Future<void> setupManager(String username, String password) async {
-    final a = auth;
-    if (a == null) throw PosException('خدمة تسجيل الدخول غير متاحة');
-    user = await a.setupManager(username, password);
-    notifyListeners();
-  }
-
   /// مراجعة الحساب مع السيرفر: لو اتوقف أو اتشال بنخرّج المستخدم.
   Future<void> _verifyUser() async {
     final a = auth;
@@ -468,29 +384,15 @@ class PosStore extends ChangeNotifier implements SyncHost {
   // ---------- النسخ الاحتياطي ----------
   String exportBackup() => jsonEncode(data.toJson());
 
-  /// [keepSettings]: يسترجع كل الداتا (أصناف، فواتير، مرتجعات، عملاء...) ويسيب إعدادات المحل الحالية زي ما هي.
-  Future<void> restoreBackup(String raw, {bool keepSettings = false}) async {
+  Future<void> restoreBackup(String raw) async {
+    if (sync?.enabled == true) {
+      throw PosException('استرجاع نسخة غير متاح والمزامنة شغالة (هيبوّظ البيانات على باقي الأجهزة)');
+    }
     final PosData parsed;
     try {
       parsed = PosData.fromJson(jsonDecode(raw) as Map<String, dynamic>);
     } catch (_) {
       throw PosException('ملف النسخة الاحتياطية غير صالح');
-    }
-    if (keepSettings) parsed.settings = data.settings;
-    final s = sync;
-    if (s != null && s.enabled) {
-      // المزامنة شغالة: المدير بس. بنمسح السيرفر وبعدها النسخة بتترفع كأنها بيانات جديدة، وباقي الأجهزة تسحبها.
-      if (user?.isManager != true) throw PosException('المدير بس يقدر يسترجع نسخة والمزامنة شغالة');
-      await s.wipeServer();
-      data = PosData.empty();
-      s.afterLocalWipe(); // اللقطة بتبقى فاضية، فالنسخة المسترجعة بتتحسب كلها تغييرات جديدة
-      data = parsed;
-      s.recoverCountersAfterRestore();
-      _resetCart();
-      s.capture();
-      notifyListeners();
-      await _save();
-      return;
     }
     data = parsed;
     _resetCart();

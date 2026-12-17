@@ -37,13 +37,12 @@ class _BulkDialog extends StatefulWidget {
 
 class _BulkDialogState extends State<_BulkDialog> {
   int _mode = 0; // 0 بالكيلو، 1 بالشيكارة، 2 بالمبلغ
-  late final _kilo = TextEditingController(text: _bagW <= 2 ? '0.25' : '5');
+  final _kilo = TextEditingController(text: '5');
   final _bag = TextEditingController(text: '1');
   final _amount = TextEditingController(text: '50');
 
   Product get p => widget.product;
   double get _bagW => p.bagWeightKg > 0 ? p.bagWeightKg : 50.0;
-  String get _bn => p.bagName; // شيكارة / علبة...
 
   @override
   void dispose() {
@@ -93,16 +92,11 @@ class _BulkDialogState extends State<_BulkDialog> {
     );
   }
 
-  /// وزن مكتوب: أقل من كيلو بالجرام (0.25 كجم = 250 جم).
-  String _wText(double kg) => kg > 0 && kg < 1 ? '${num2(money(kg * 1000))} جم' : '${num2(kg)} كجم';
-
   TextEditingController get _ctrl => _mode == 0 ? _kilo : (_mode == 1 ? _bag : _amount);
 
   List<double> get _presets {
     if (_mode == 1) return const [1, 2, 3, 5, 10, 20];
     if (_mode == 2) return const [15, 25, 30, 50, 100, 150];
-    // عبوة صغيرة (معسل علبة 50 / 250 جم): اختصارات بالجرام
-    if (_bagW <= 2) return const [0.05, 0.1, 0.25, 0.5, 1, 2];
     final out = <double>[1, 2, 5, 10, money(_bagW / 4), money(_bagW / 2)];
     final seen = <double>{};
     return [
@@ -112,11 +106,10 @@ class _BulkDialogState extends State<_BulkDialog> {
   }
 
   String _presetLabel(double v) {
-    if (_mode == 1) return '${num2(v)} ${v == 1 ? _bn : pluralOf(_bn)}';
+    if (_mode == 1) return '${num2(v)} ${v == 1 ? 'شيكارة' : 'شكائر'}';
     if (_mode == 2) return '${num2(v)} ج.م';
-    if (v < 1) return '${num2(v * 1000)} جم';
-    if (_bagW > 2 && v == money(_bagW / 2)) return '${num2(v)} كجم (نصف $_bn)';
-    if (_bagW > 2 && v == money(_bagW / 4)) return '${num2(v)} كجم (ربع $_bn)';
+    if (v == money(_bagW / 2)) return '${num2(v)} كجم (نصف شيكارة)';
+    if (v == money(_bagW / 4)) return '${num2(v)} كجم (ربع شيكارة)';
     return '${num2(v)} كجم';
   }
 
@@ -182,9 +175,9 @@ class _BulkDialogState extends State<_BulkDialog> {
     final valid = c.qty > 0 && c.total > 0;
     final remaining = money((available - c.kg).clamp(0.0, double.infinity));
 
-    final unitText = _mode == 1 ? '$_bn (${_wText(_bagW)})' : (_mode == 2 ? 'ج.م' : 'كجم');
+    final unitText = _mode == 1 ? 'شيكارة (${num2(_bagW)} كجم)' : (_mode == 2 ? 'ج.م' : 'كجم');
     final label = _mode == 1
-        ? 'عدد ${pluralOf(_bn)} المطلوبة'
+        ? 'عدد الشكائر المطلوبة'
         : (_mode == 2 ? 'المبلغ اللي العميل عايز يشتري بيه' : 'الوزن المطلوب بالكيلو');
 
     Widget priceBox(String title, String value, {Color? color}) => Expanded(
@@ -264,7 +257,7 @@ class _BulkDialogState extends State<_BulkDialog> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'المتاح: ${bagStockText(available, _bagW, bag: _bn)}',
+                            'المتاح: ${bagStockText(available, _bagW)}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(color: Brand.gold200, fontSize: 12),
@@ -292,9 +285,9 @@ class _BulkDialogState extends State<_BulkDialog> {
                       ),
                       child: Row(
                         children: [
-                          priceBox('سعر ال$_bn (${_wText(_bagW)})', egp(p.bagPrice)),
+                          priceBox('سعر الشيكارة (${num2(_bagW)} كجم)', egp(p.bagPrice)),
                           Container(width: 1, height: 38, color: cardBorder(context)),
-                          priceBox('سعر الكيلو (سايب)', egp(p.sellPrice), color: scheme.primary),
+                          priceBox('سعر الكيلو (فرط)', egp(p.sellPrice), color: scheme.primary),
                         ],
                       ),
                     ),
@@ -307,8 +300,8 @@ class _BulkDialogState extends State<_BulkDialog> {
                       ),
                       child: Row(
                         children: [
-                          _tab(0, Icons.scale, 'بالكيلو (سايب)'),
-                          _tab(1, Icons.inventory_2_outlined, 'بال$_bn'),
+                          _tab(0, Icons.scale, 'بالكيلو'),
+                          _tab(1, Icons.inventory_2_outlined, 'بالشيكارة'),
                           _tab(2, Icons.payments_outlined, 'بالمبلغ'),
                         ],
                       ),
@@ -364,10 +357,10 @@ class _BulkDialogState extends State<_BulkDialog> {
                           sumRow(
                             'الكمية',
                             _mode == 1
-                                ? '${num2(c.qty)} $_bn (${_wText(c.kg)})'
-                                : _wText(c.qty),
+                                ? '${num2(c.qty)} شيكارة (${num2(c.kg)} كجم)'
+                                : '${num2(c.qty)} كجم',
                           ),
-                          sumRow('المتبقي بعد البيع', bagStockText(remaining, _bagW, bag: _bn)),
+                          sumRow('المتبقي بعد البيع', bagStockText(remaining, _bagW)),
                           const Divider(height: 10),
                           sumRow('الإجمالي', egp(c.total), big: true, color: scheme.primary),
                         ],
@@ -385,7 +378,7 @@ class _BulkDialogState extends State<_BulkDialog> {
                       Padding(
                         padding: const EdgeInsets.only(top: 8),
                         child: Text(
-                          'عدد ${pluralOf(_bn)} لازم يكون رقم صحيح (للكسور استخدم البيع بالكيلو)',
+                          'عدد الشكائر لازم يكون رقم صحيح (للكسور استخدم البيع بالكيلو)',
                           style: TextStyle(color: Colors.red.shade600, fontSize: 12),
                         ),
                       ),

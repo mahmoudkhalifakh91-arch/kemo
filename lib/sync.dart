@@ -1028,9 +1028,6 @@ class SyncEngine extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// بعد استرجاع نسخة احتياطية: نظبط العدّادات على نطاق الجهاز ده.
-  void recoverCountersAfterRestore() => _recoverCounters();
-
   /// إلغاء المزامنة على الجهاز ده (البيانات المحلية بتفضل). الطابور اللي لسه مترفعش بيتمسح.
   void disable() {
     stop();

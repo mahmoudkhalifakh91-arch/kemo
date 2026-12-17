@@ -7,7 +7,6 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'accounts_screens.dart';
 import 'analysis_screen.dart';
-import 'archive_screen.dart';
 import 'credit_screen.dart';
 import 'inventory_screen.dart';
 import 'people_screens.dart';
@@ -87,8 +86,6 @@ class _HomeScreenState extends State<HomeScreen> {
         () => ReportsScreen(store: store),
       ),
       if (manager) _Tab('analysis', 'تقارير المدة', Icons.bar_chart, () => AnalysisScreen(store: store)),
-      if (manager && store.data.settings.archive.isNotEmpty)
-        _Tab('archive', 'ملخص الشهور', Icons.inventory, () => ArchiveScreen(store: store)),
       _Tab('customers', 'العملاء', Icons.groups, () => CustomersScreen(store: store)),
       _Tab('credit', 'حسابات الأجل', Icons.account_balance_wallet, () => CreditScreen(store: store)),
       if (manager) _Tab('suppliers', 'الموردين', Icons.local_shipping, () => SuppliersScreen(store: store)),
