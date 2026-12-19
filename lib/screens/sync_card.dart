@@ -20,7 +20,7 @@ class SyncCard extends StatelessWidget {
       return const Card(
         child: Padding(
           padding: EdgeInsets.all(14),
-          child: Text('المزامنة مش متاحة (Firebase مش متوصل).'),
+          child: Text('المزامنة مش متاحة حالياً.'),
         ),
       );
     }
@@ -144,10 +144,8 @@ class SyncCard extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: SelectableText(
-              'السيرفر رفض ${sync.rejectedCount} عملية، وهي محفوظة ومش ضايعة. '
-              'آخر سبب: ${sync.lastRejected?['error'] ?? ''} ${sync.lastRejected?['message'] ?? ''}\n'
-              'المسارات: ${sync.lastRejected?['paths'] ?? ''}\n'
-              'صلّح السبب وبعدين اضغط "إعادة محاولة المرفوضة"، أو اعمل فحص الإعدادات.',
+              'فيه ${sync.rejectedCount} عملية محفوظة لم تُقبل بعد، وهي مش ضايعة. '
+              'استنى شوية وبعدين اضغط "إعادة محاولة المرفوضة".',
               style: const TextStyle(color: Colors.red, height: 1.6),
             ),
           ),
@@ -212,7 +210,7 @@ Future<void> showConflictDialog(BuildContext context, PosStore store) async {
   }
 }
 
-/// بيفحص إعدادات Firebase والمزامنة وبيعرض النتيجة.
+/// بيفحص إعدادات المزامنة وبيعرض النتيجة.
 Future<void> runSyncDiagnosis(BuildContext context, SyncEngine sync) async {
   showDialog<void>(
     context: context,
@@ -231,7 +229,7 @@ Future<void> runSyncDiagnosis(BuildContext context, SyncEngine sync) async {
   try {
     lines = await sync.diagnose();
   } catch (e) {
-    lines = ['❌ تعذّر الفحص: $e'];
+    lines = ['❌ تعذّر الفحص مؤقتاً. جرّب بعد شوية'];
   }
   if (!context.mounted) return;
   Navigator.of(context, rootNavigator: true).pop();

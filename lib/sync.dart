@@ -359,6 +359,8 @@ class SyncEngine extends ChangeNotifier {
   DateTime? _lastActivity;
   DateTime? _lastPullAt;
   DateTime? _lastSetupTry;
+  DateTime? _rateLimitedUntil;
+  DateTime? _invoiceBlockRetryAt;
   String? _roleChangeHandledFor;
   String? _preparedIdentityKey;
   Set<String> _pendingSet = {};
@@ -619,7 +621,7 @@ class SyncEngine extends ChangeNotifier {
       notifyListeners();
       _schedulePush();
     } catch (e) {
-      lastError = 'تعذّر تجهيز التغييرات للمزامنة: $e';
+      lastError = 'المزامنة متوقفة مؤقتاً. الشغل محفوظ وهيتزامن تلقائياً';
       notifyListeners();
     }
   }
@@ -659,6 +661,7 @@ class SyncEngine extends ChangeNotifier {
   /// جهاز/متصفح بياخد نطاق مختلف فمفيش تكرار حتى لو اشتغلوا في نفس الوقت.
   Future<void> ensureInvoiceBlock() async {
     if (!_started || !enabled || _reservingInvoiceBlock) return;
+    if (_invoiceBlockRetryAt != null && DateTime.now().isBefore(_invoiceBlockRetryAt!)) return;
     final next = _invoiceBlockNext;
     final end = _invoiceBlockEnd;
     if (next != null && end != null && end - next >= 5) return;
@@ -725,9 +728,20 @@ class SyncEngine extends ChangeNotifier {
         _persist();
         return;
       }
+    } on FsException catch (e) {
+      _invoiceBlockRetryAt = DateTime.now().add(
+        e.status == 429 || e.code == 'RESOURCE_EXHAUSTED'
+            ? const Duration(minutes: 15)
+            : const Duration(minutes: 1),
+      );
+      if (e.status == 429 || e.code == 'RESOURCE_EXHAUSTED') {
+        _rateLimitedUntil = _invoiceBlockRetryAt;
+        lastError = 'المزامنة متوقفة مؤقتاً. الشغل محفوظ وهيتزامن تلقائياً';
+        notifyListeners();
+      }
     } catch (_) {
-      // لو الحجز فشل (نت/قواعد قديمة) البيع يكمل برقم محلي مؤقتاً،
-      // وهنحاول الحجز تاني مع المزامنة الجاية.
+      _invoiceBlockRetryAt = DateTime.now().add(const Duration(minutes: 1));
+      // لو الحجز فشل البيع يكمل برقم محلي مؤقتاً، وهنحاول بعدين.
     } finally {
       _reservingInvoiceBlock = false;
     }
@@ -784,6 +798,12 @@ class SyncEngine extends ChangeNotifier {
   /// والتطبيق في الخلفية؛ الرجوع له أو «مزامنة الآن» بيسحب فوراً.
   Future<void> syncNow({bool forcePull = false}) async {
     if (!_started) return;
+    if (_rateLimitedUntil != null &&
+        DateTime.now().isBefore(_rateLimitedUntil!)) {
+      lastError = 'المزامنة متوقفة مؤقتاً. الشغل محفوظ وهيتزامن تلقائياً';
+      notifyListeners();
+      return;
+    }
     if (forcePull) _forcePull = true;
     if (_busy) {
       _again = true;
@@ -816,11 +836,14 @@ class SyncEngine extends ChangeNotifier {
         lastError = null;
       }
     } on FsException catch (e) {
+      if (e.status == 429 || e.code == 'RESOURCE_EXHAUSTED') {
+        _rateLimitedUntil = DateTime.now().add(const Duration(minutes: 15));
+      }
       lastError = _explain(e);
     } on PosException catch (e) {
       lastError = e.message;
-    } catch (e) {
-      lastError = 'تعذّرت المزامنة: $e';
+    } catch (_) {
+      lastError = 'المزامنة متوقفة مؤقتاً. الشغل محفوظ وهيتزامن تلقائياً';
     } finally {
       _busy = false;
       notifyListeners();
@@ -836,13 +859,13 @@ class SyncEngine extends ChangeNotifier {
   String _explain(FsException e) {
     if (e.offline) return 'مفيش اتصال بالنت. التغييرات محفوظة وهتترفع لما يرجع';
     if (e.code == 'RESOURCE_EXHAUSTED' || e.status == 429) {
-      return 'حصة Firebase اليومية خلصت. المزامنة هتكمل بعد التجديد والتطبيق شغال عادي';
+      return 'المزامنة متوقفة مؤقتاً. الشغل محفوظ وهيتزامن تلقائياً لما الخدمة ترجع';
     }
     if (e.code == 'PERMISSION_DENIED') {
-      return 'مفيش صلاحية. راجع قواعد Firestore وبيانات الحساب والمحل';
+      return 'المزامنة متوقفة مؤقتاً. الشغل محفوظ، وكلم مسؤول النظام لو استمرت المشكلة';
     }
     if (e.status == 401) return 'سجّل دخول تاني';
-    return 'خطأ من السيرفر: ${e.code}${e.message.isEmpty ? '' : ' - ${e.message}'}';
+    return 'المزامنة متوقفة مؤقتاً. الشغل محفوظ وهيتزامن تلقائياً';
   }
 
   // ---------- بناء الطلبات ----------
@@ -1668,7 +1691,7 @@ class SyncEngine extends ChangeNotifier {
           'كود المحل على السيرفر (${fields['shopId']}) غير المحفوظ على الجهاز. اعمل تسجيل خروج ودخول',
         );
       } else {
-        ok('الحساب موجود في Firestore ومربوط بنفس المحل');
+        ok('الحساب مربوط بنفس المحل');
       }
       if (fields['active'] != true) bad('الحساب موقوف (active مش true)');
       info('الصلاحية على السيرفر: ${fields['role']}');
@@ -1679,10 +1702,10 @@ class SyncEngine extends ChangeNotifier {
         bad('مفيش صف للحساب ده في مجموعة users (رقمه $uid)');
       } else if (e.code == 'PERMISSION_DENIED') {
         bad(
-          'القواعد رافضة القراءة. انشر firebase/firestore.rules من Firestore > Rules',
+          'تعذّرت قراءة بيانات الحساب. كلم مسؤول النظام',
         );
       } else {
-        bad('خطأ من السيرفر: ${e.code} ${e.message}');
+        bad('تعذّر الاتصال بالخدمة مؤقتاً. جرّب الفحص بعد شوية');
       }
       return out;
     }
@@ -1698,10 +1721,10 @@ class SyncEngine extends ChangeNotifier {
     } on FsException catch (e) {
       if (e.code == 'PERMISSION_DENIED') {
         bad(
-          'القواعد مش بتسمح بقراءة shops/$shop. غالباً قواعد Firestore القديمة لسه منشورة',
+          'تعذّرت قراءة بيانات المحل. كلم مسؤول النظام',
         );
       } else {
-        bad('تعذّرت قراءة بيانات المحل: ${e.code} ${e.message}');
+        bad('تعذّر الاتصال بالخدمة مؤقتاً. جرّب الفحص بعد شوية');
       }
       return out;
     }
@@ -1716,7 +1739,7 @@ class SyncEngine extends ChangeNotifier {
           );
         }
         info(
-          'أي مستخدم مش ظاهر هنا shopId بتاعه مختلف. صلّحه من Firestore > users',
+          'أي مستخدم مش ظاهر هنا مربوط بمحل مختلف',
         );
       } catch (_) {
         info('تعذّر تحميل قائمة المستخدمين');
@@ -1740,9 +1763,7 @@ class SyncEngine extends ChangeNotifier {
       );
       final rejected = lastRejected;
       if (rejected != null) {
-        bad(
-          'آخر عملية مرفوضة: ${rejected['error']} ${rejected['message'] ?? ''} | ${rejected['paths']}',
-        );
+bad('فيه عملية محفوظة لم تُقبل بعد. اضغط «إعادة محاولة المرفوضة» بعد شوية');
       }
       if (lastError != null) bad(lastError!);
     }
@@ -1764,10 +1785,10 @@ class SyncEngine extends ChangeNotifier {
     } on FsException catch (e) {
       if (e.status == 403 || e.code == 'PERMISSION_DENIED') {
         throw PosException(
-          'قواعد Firestore بتمنع المسح. الصق firestore.rules الجديدة في Rules واضغط Publish',
+          'مش مسموح بمسح البيانات. كلم مسؤول النظام',
         );
       }
-      throw PosException('تعذّر المسح من السيرفر (${e.code})');
+      throw PosException('تعذّر مسح البيانات مؤقتاً. جرّب بعد شوية');
     } finally {
       _busy = false;
       notifyListeners();
