@@ -139,7 +139,7 @@ class InvoicePage extends StatelessWidget {
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 3),
-                _line('رقم الفاتورة: ${invoiceLabel(sale.number)}'),
+                _line('رقم الفاتورة: ${invoiceLabel(sale.number, sale.invoiceNo)}'),
                 _line('التاريخ: ${arDateTime(sale.date)}'),
                 _line('العميل: $customer'),
                 if (customerPhone.isNotEmpty) _line('هاتف العميل: $customerPhone', size: 11),

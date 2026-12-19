@@ -190,6 +190,23 @@ service cloud.firestore {
         allow delete: if managerOf(shopId);
       }
 
+      // عدّاد أرقام الفواتير القصيرة: كل جهاز بيحجز بلوك أرقام مرة واحدة،
+      // والعدّاد ما يرجعش لورا أبداً علشان رقم فاتورة ما يتكررش.
+      match /counters/invoice {
+        allow read: if inShop(shopId);
+        allow create: if inShop(shopId)
+                      && request.resource.data.keys().hasOnly(['next', 'updatedAt'])
+                      && request.resource.data.next is int
+                      && request.resource.data.next >= 1001
+                      && request.resource.data.next <= 10000000;
+        allow update: if inShop(shopId)
+                      && onlyChanges(['next', 'updatedAt'])
+                      && request.resource.data.next is int
+                      && request.resource.data.next > resource.data.next
+                      && request.resource.data.next <= resource.data.next + 10000;
+        allow delete: if managerOf(shopId);
+      }
+
       // مجموعة قديمة لحروف الأجهزة. النسخ الجديدة ما بتستخدمهاش ولا بتحجز حروف،
       // وسيبناها في القواعد للتوافق مع أي نسخة قديمة لسه شغالة.
       match /devices/{code} {

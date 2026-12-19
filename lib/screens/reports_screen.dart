@@ -202,7 +202,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       if (from != null && s.date.isBefore(from)) return false;
       if (to != null && !s.date.isBefore(to)) return false;
       if (q.isEmpty) return true;
-      return invoiceLabel(s.number).toLowerCase().contains(q) ||
+      return invoiceLabel(s.number, s.invoiceNo).toLowerCase().contains(q) ||
           '${s.number}'.contains(q) ||
           s.customerName.toLowerCase().contains(q) ||
           s.customerPhone.contains(q);
@@ -290,7 +290,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'فاتورة #${invoiceLabel(s.number)}',
+                        'فاتورة #${invoiceLabel(s.number, s.invoiceNo)}',
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       Text(
@@ -442,7 +442,7 @@ class _ReturnDialogState extends State<_ReturnDialog> {
     final d = widget.store.data;
     final s = widget.sale;
     return AlertDialog(
-      title: Text('مرتجع من فاتورة #${invoiceLabel(s.number)}'),
+      title: Text('مرتجع من فاتورة #${invoiceLabel(s.number, s.invoiceNo)}'),
       content: SizedBox(
         width: 440,
         child: ListView(

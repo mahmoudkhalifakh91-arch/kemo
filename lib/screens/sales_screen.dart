@@ -762,7 +762,7 @@ class _CartPanelState extends State<CartPanel> {
             children: [
               PanelHeader(
                 icon: store.isEditingSale ? Icons.edit_note : Icons.shopping_cart,
-                title: store.isEditingSale ? 'تعديل فاتورة #${invoiceLabel(store.editingSaleNumber!)}' : 'سلة المشتريات',
+                title: store.isEditingSale ? 'تعديل فاتورة #${invoiceLabel(store.editingSaleNumber!, store.editingSale?.invoiceNo)}' : 'سلة المشتريات',
                 trailing: store.cart.isEmpty
                     ? null
                     : Text(

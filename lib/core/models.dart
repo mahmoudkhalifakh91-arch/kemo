@@ -7,7 +7,8 @@ const String roleEmployee = 'موظف';
 /// طريقة بيع المنتج
 const String modeUnit = 'unit'; // بالقطعة
 const String modeMeter = 'meter'; // بالمتر (كمية عشرية)
-const String modeKilo = 'kilo'; // بالكيلو (كمية عشرية، السعر لكل كيلو) للمسامير وأمثالها
+const String modeKilo =
+    'kilo'; // بالكيلو (كمية عشرية، السعر لكل كيلو) للمسامير وأمثالها
 const String modeBulk = 'bulk'; // بالشيكارة والكيلو (المخزون بالكيلو)
 
 /// وحدة البند داخل السلة / الفاتورة
@@ -71,13 +72,15 @@ class Product {
 
   /// سطر مختصر: الماركة • رقم القطعة • المواصفات.
   String get partLine => [
-        if (brand.isNotEmpty) brand,
-        if (partNo.isNotEmpty) partNo,
-        if (spec.isNotEmpty) spec,
-      ].join('  •  ');
+    if (brand.isNotEmpty) brand,
+    if (partNo.isNotEmpty) partNo,
+    if (spec.isNotEmpty) spec,
+  ].join('  •  ');
 
   /// كل النصوص اللي البحث بيدور فيها.
-  String get searchText => '$name $category $barcode $partNo $brand $fitment $spec $shelf'.toLowerCase();
+  String get searchText =>
+      '$name $category $barcode $partNo $brand $fitment $spec $shelf'
+          .toLowerCase();
 
   /// تكلفة الشيكارة كاملة.
   double get bagCost => money(buyPrice * bagWeightKg);
@@ -86,16 +89,18 @@ class Product {
   String get unitName => isBulk
       ? 'كجم'
       : isMeter
-          ? 'متر'
-          : isKilo
-              ? 'كجم'
-              : (unitLabel.isEmpty ? 'قطعة' : unitLabel);
+      ? 'متر'
+      : isKilo
+      ? 'كجم'
+      : (unitLabel.isEmpty ? 'قطعة' : unitLabel);
 
-  String get stockText =>
-      isBulk ? bagStockText(stock, bagWeightKg, withTotal: true) : '${num2(stock)} $unitName';
+  String get stockText => isBulk
+      ? bagStockText(stock, bagWeightKg, withTotal: true)
+      : '${num2(stock)} $unitName';
 
   /// نسخة مختصرة للكروت الضيقة.
-  String get stockShort => isBulk ? bagStockText(stock, bagWeightKg) : '${num2(stock)} $unitName';
+  String get stockShort =>
+      isBulk ? bagStockText(stock, bagWeightKg) : '${num2(stock)} $unitName';
 
   /// اسم الوحدة اللي بيتباع بيها البند.
   String labelFor(String soldAs) {
@@ -106,76 +111,76 @@ class Product {
   }
 
   Product copyWith({double? stock, double? buyPrice}) => Product(
-        id: id,
-        name: name,
-        category: category,
-        barcode: barcode,
-        image: image,
-        sellMode: sellMode,
-        unitLabel: unitLabel,
-        partNo: partNo,
-        brand: brand,
-        fitment: fitment,
-        spec: spec,
-        condition: condition,
-        shelf: shelf,
-        warrantyDays: warrantyDays,
-        minStock: minStock,
-        maxStock: maxStock,
-        sellPrice: sellPrice,
-        bagWeightKg: bagWeightKg,
-        bagPrice: bagPrice,
-        stock: stock ?? this.stock,
-        buyPrice: buyPrice ?? this.buyPrice,
-      );
+    id: id,
+    name: name,
+    category: category,
+    barcode: barcode,
+    image: image,
+    sellMode: sellMode,
+    unitLabel: unitLabel,
+    partNo: partNo,
+    brand: brand,
+    fitment: fitment,
+    spec: spec,
+    condition: condition,
+    shelf: shelf,
+    warrantyDays: warrantyDays,
+    minStock: minStock,
+    maxStock: maxStock,
+    sellPrice: sellPrice,
+    bagWeightKg: bagWeightKg,
+    bagPrice: bagPrice,
+    stock: stock ?? this.stock,
+    buyPrice: buyPrice ?? this.buyPrice,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'category': category,
-        'barcode': barcode,
-        'image': image,
-        'sellMode': sellMode,
-        'unitLabel': unitLabel,
-        'partNo': partNo,
-        'brand': brand,
-        'fitment': fitment,
-        'spec': spec,
-        'condition': condition,
-        'shelf': shelf,
-        'warrantyDays': warrantyDays,
-        'stock': stock,
-        'minStock': minStock,
-        'maxStock': maxStock,
-        'buyPrice': buyPrice,
-        'sellPrice': sellPrice,
-        'bagWeightKg': bagWeightKg,
-        'bagPrice': bagPrice,
-      };
+    'id': id,
+    'name': name,
+    'category': category,
+    'barcode': barcode,
+    'image': image,
+    'sellMode': sellMode,
+    'unitLabel': unitLabel,
+    'partNo': partNo,
+    'brand': brand,
+    'fitment': fitment,
+    'spec': spec,
+    'condition': condition,
+    'shelf': shelf,
+    'warrantyDays': warrantyDays,
+    'stock': stock,
+    'minStock': minStock,
+    'maxStock': maxStock,
+    'buyPrice': buyPrice,
+    'sellPrice': sellPrice,
+    'bagWeightKg': bagWeightKg,
+    'bagPrice': bagPrice,
+  };
 
   factory Product.fromJson(Map<String, dynamic> j) => Product(
-        id: _i(j['id']),
-        name: j['name'] as String,
-        category: j['category'] as String? ?? '',
-        barcode: j['barcode'] as String? ?? '',
-        image: j['image'] as String? ?? '',
-        sellMode: j['sellMode'] as String? ?? modeUnit,
-        unitLabel: j['unitLabel'] as String? ?? '',
-        partNo: j['partNo'] as String? ?? '',
-        brand: j['brand'] as String? ?? '',
-        fitment: j['fitment'] as String? ?? '',
-        spec: j['spec'] as String? ?? '',
-        condition: j['condition'] as String? ?? '',
-        shelf: j['shelf'] as String? ?? '',
-        warrantyDays: _i(j['warrantyDays']),
-        stock: _d(j['stock']),
-        minStock: _d(j['minStock']),
-        maxStock: _d(j['maxStock']),
-        buyPrice: _d(j['buyPrice']),
-        sellPrice: _d(j['sellPrice']),
-        bagWeightKg: _d(j['bagWeightKg']),
-        bagPrice: _d(j['bagPrice']),
-      );
+    id: _i(j['id']),
+    name: j['name'] as String,
+    category: j['category'] as String? ?? '',
+    barcode: j['barcode'] as String? ?? '',
+    image: j['image'] as String? ?? '',
+    sellMode: j['sellMode'] as String? ?? modeUnit,
+    unitLabel: j['unitLabel'] as String? ?? '',
+    partNo: j['partNo'] as String? ?? '',
+    brand: j['brand'] as String? ?? '',
+    fitment: j['fitment'] as String? ?? '',
+    spec: j['spec'] as String? ?? '',
+    condition: j['condition'] as String? ?? '',
+    shelf: j['shelf'] as String? ?? '',
+    warrantyDays: _i(j['warrantyDays']),
+    stock: _d(j['stock']),
+    minStock: _d(j['minStock']),
+    maxStock: _d(j['maxStock']),
+    buyPrice: _d(j['buyPrice']),
+    sellPrice: _d(j['sellPrice']),
+    bagWeightKg: _d(j['bagWeightKg']),
+    bagPrice: _d(j['bagPrice']),
+  );
 }
 
 /// بند في السلة (مؤقت، مش بيتحفظ). نفس المنتج ممكن يظهر مرتين: شيكارة وكيلو.
@@ -217,7 +222,8 @@ class CartLine {
   /// اللي هيتخصم من المخزن (بالكيلو لو شيكارة).
   double get stockUse => soldAs == soldBag ? quantity * bagWeightKg : quantity;
 
-  String displayName(Product? p) => productName.isNotEmpty ? productName : (p?.name ?? 'صنف محذوف');
+  String displayName(Product? p) =>
+      productName.isNotEmpty ? productName : (p?.name ?? 'صنف محذوف');
 
   String displayLabel(Product? p) {
     if (unitLabel.isNotEmpty) return unitLabel;
@@ -231,19 +237,19 @@ class CartLine {
   }
 
   CartLine copy({int? id, double? quantity}) => CartLine(
-        id: id ?? this.id,
-        productId: productId,
-        soldAs: soldAs,
-        quantity: quantity ?? this.quantity,
-        unitPrice: unitPrice,
-        unitCost: unitCost,
-        bagWeightKg: bagWeightKg,
-        unitLabel: unitLabel,
-        note: note,
-        productName: productName,
-        partNo: partNo,
-        warrantyDays: warrantyDays,
-      );
+    id: id ?? this.id,
+    productId: productId,
+    soldAs: soldAs,
+    quantity: quantity ?? this.quantity,
+    unitPrice: unitPrice,
+    unitCost: unitCost,
+    bagWeightKg: bagWeightKg,
+    unitLabel: unitLabel,
+    note: note,
+    productName: productName,
+    partNo: partNo,
+    warrantyDays: warrantyDays,
+  );
 }
 
 class SaleItem {
@@ -272,50 +278,54 @@ class SaleItem {
   double get stockUse => soldAs == soldBag ? quantity * bagWeightKg : quantity;
 
   SaleItem withQuantity(double q) => SaleItem(
-        productId: productId,
-        name: name,
-        quantity: q,
-        sellPrice: sellPrice,
-        buyPrice: buyPrice,
-        soldAs: soldAs,
-        unitLabel: unitLabel,
-        bagWeightKg: bagWeightKg,
-        note: note,
-        partNo: partNo,
-        warrantyDays: warrantyDays,
-      );
+    productId: productId,
+    name: name,
+    quantity: q,
+    sellPrice: sellPrice,
+    buyPrice: buyPrice,
+    soldAs: soldAs,
+    unitLabel: unitLabel,
+    bagWeightKg: bagWeightKg,
+    note: note,
+    partNo: partNo,
+    warrantyDays: warrantyDays,
+  );
 
   Map<String, dynamic> toJson() => {
-        'productId': productId,
-        'name': name,
-        'quantity': quantity,
-        'sellPrice': sellPrice,
-        'buyPrice': buyPrice,
-        'soldAs': soldAs,
-        'unitLabel': unitLabel,
-        'bagWeightKg': bagWeightKg,
-        'note': note,
-        'partNo': partNo,
-        'warrantyDays': warrantyDays,
-      };
+    'productId': productId,
+    'name': name,
+    'quantity': quantity,
+    'sellPrice': sellPrice,
+    'buyPrice': buyPrice,
+    'soldAs': soldAs,
+    'unitLabel': unitLabel,
+    'bagWeightKg': bagWeightKg,
+    'note': note,
+    'partNo': partNo,
+    'warrantyDays': warrantyDays,
+  };
 
   factory SaleItem.fromJson(Map<String, dynamic> j) => SaleItem(
-        productId: _i(j['productId']),
-        name: j['name'] as String,
-        quantity: _d(j['quantity']),
-        sellPrice: _d(j['sellPrice']),
-        buyPrice: _d(j['buyPrice']),
-        soldAs: j['soldAs'] as String? ?? soldUnit,
-        unitLabel: j['unitLabel'] as String? ?? '',
-        bagWeightKg: _d(j['bagWeightKg']),
-        note: j['note'] as String? ?? '',
-        partNo: j['partNo'] as String? ?? '',
-        warrantyDays: _i(j['warrantyDays']),
-      );
+    productId: _i(j['productId']),
+    name: j['name'] as String,
+    quantity: _d(j['quantity']),
+    sellPrice: _d(j['sellPrice']),
+    buyPrice: _d(j['buyPrice']),
+    soldAs: j['soldAs'] as String? ?? soldUnit,
+    unitLabel: j['unitLabel'] as String? ?? '',
+    bagWeightKg: _d(j['bagWeightKg']),
+    note: j['note'] as String? ?? '',
+    partNo: j['partNo'] as String? ?? '',
+    warrantyDays: _i(j['warrantyDays']),
+  );
 }
 
 class Sale {
   final int number;
+
+  /// رقم الفاتورة القصير اللي يظهر للعميل من عدّاد المحل.
+  /// [number] يفضل المعرّف الداخلي الفريد للمزامنة والمرتجعات.
+  final int? invoiceNo;
   final DateTime date;
   final List<SaleItem> items;
   final double discount;
@@ -337,6 +347,7 @@ class Sale {
 
   const Sale({
     required this.number,
+    this.invoiceNo,
     required this.date,
     required this.items,
     this.discount = 0,
@@ -352,61 +363,84 @@ class Sale {
   });
 
   Sale withEditOpen(bool open) => Sale(
-        number: number,
-        date: date,
-        items: items,
-        discount: discount,
-        customerId: customerId,
-        customerName: customerName,
-        customerPhone: customerPhone,
-        cashier: cashier,
-        paidAmount: paidAmount,
-        editOpen: open,
-        oldDebtCollected: oldDebtCollected,
-        paymentMethod: paymentMethod,
-        note: note,
-      );
+    number: number,
+    invoiceNo: invoiceNo,
+    date: date,
+    items: items,
+    discount: discount,
+    customerId: customerId,
+    customerName: customerName,
+    customerPhone: customerPhone,
+    cashier: cashier,
+    paidAmount: paidAmount,
+    editOpen: open,
+    oldDebtCollected: oldDebtCollected,
+    paymentMethod: paymentMethod,
+    note: note,
+  );
 
-  double get subtotal => money(items.fold<double>(0, (s, i) => s + i.lineTotal));
+  Sale withInvoiceNo(int value) => Sale(
+    number: number,
+    invoiceNo: value,
+    date: date,
+    items: items,
+    discount: discount,
+    customerId: customerId,
+    customerName: customerName,
+    customerPhone: customerPhone,
+    cashier: cashier,
+    paidAmount: paidAmount,
+    editOpen: editOpen,
+    oldDebtCollected: oldDebtCollected,
+    paymentMethod: paymentMethod,
+    note: note,
+  );
+
+  double get subtotal =>
+      money(items.fold<double>(0, (s, i) => s + i.lineTotal));
   double get total => money(subtotal - discount);
   double get paid => paidAmount ?? total;
   double get due => money(total - paid) < 0 ? 0 : money(total - paid);
   bool get isCredit => due > 0.004;
   double get profit => money(
-        total - items.fold<double>(0, (s, i) => s + i.buyPrice * i.quantity),
-      );
+    total - items.fold<double>(0, (s, i) => s + i.buyPrice * i.quantity),
+  );
 
   Map<String, dynamic> toJson() => {
-        'number': number,
-        'date': date.toIso8601String(),
-        'items': items.map((e) => e.toJson()).toList(),
-        'discount': discount,
-        'customerId': customerId,
-        'customerName': customerName,
-        'customerPhone': customerPhone,
-        'cashier': cashier,
-        'paidAmount': paidAmount,
-        'editOpen': editOpen,
-        'oldDebtCollected': oldDebtCollected,
-        'paymentMethod': paymentMethod,
-        'note': note,
-      };
+    'number': number,
+    'invoiceNo': invoiceNo,
+    'date': date.toIso8601String(),
+    'items': items.map((e) => e.toJson()).toList(),
+    'discount': discount,
+    'customerId': customerId,
+    'customerName': customerName,
+    'customerPhone': customerPhone,
+    'cashier': cashier,
+    'paidAmount': paidAmount,
+    'editOpen': editOpen,
+    'oldDebtCollected': oldDebtCollected,
+    'paymentMethod': paymentMethod,
+    'note': note,
+  };
 
   factory Sale.fromJson(Map<String, dynamic> j) => Sale(
-        number: _i(j['number']),
-        date: DateTime.parse(j['date'] as String),
-        items: (j['items'] as List).map((e) => SaleItem.fromJson(e as Map<String, dynamic>)).toList(),
-        discount: _d(j['discount']),
-        customerId: (j['customerId'] as num?)?.toInt(),
-        customerName: j['customerName'] as String? ?? '',
-        customerPhone: j['customerPhone'] as String? ?? '',
-        cashier: j['cashier'] as String? ?? '',
-        paidAmount: (j['paidAmount'] as num?)?.toDouble(),
-        editOpen: j['editOpen'] == true,
-        oldDebtCollected: _d(j['oldDebtCollected']),
-        paymentMethod: j['paymentMethod'] as String? ?? '',
-        note: j['note'] as String? ?? '',
-      );
+    number: _i(j['number']),
+    invoiceNo: (j['invoiceNo'] as num?)?.toInt(),
+    date: DateTime.parse(j['date'] as String),
+    items: (j['items'] as List)
+        .map((e) => SaleItem.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    discount: _d(j['discount']),
+    customerId: (j['customerId'] as num?)?.toInt(),
+    customerName: j['customerName'] as String? ?? '',
+    customerPhone: j['customerPhone'] as String? ?? '',
+    cashier: j['cashier'] as String? ?? '',
+    paidAmount: (j['paidAmount'] as num?)?.toDouble(),
+    editOpen: j['editOpen'] == true,
+    oldDebtCollected: _d(j['oldDebtCollected']),
+    paymentMethod: j['paymentMethod'] as String? ?? '',
+    note: j['note'] as String? ?? '',
+  );
 }
 
 class Purchase {
@@ -447,34 +481,34 @@ class Purchase {
   double get stockAdded => unit == soldBag ? quantity * bagWeightKg : quantity;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'productId': productId,
-        'productName': productName,
-        'quantity': quantity,
-        'price': price,
-        'date': date.toIso8601String(),
-        'unit': unit,
-        'unitLabel': unitLabel,
-        'bagWeightKg': bagWeightKg,
-        'supplierId': supplierId,
-        'paidAmount': paidAmount,
-        'oldDebtPaid': oldDebtPaid,
-      };
+    'id': id,
+    'productId': productId,
+    'productName': productName,
+    'quantity': quantity,
+    'price': price,
+    'date': date.toIso8601String(),
+    'unit': unit,
+    'unitLabel': unitLabel,
+    'bagWeightKg': bagWeightKg,
+    'supplierId': supplierId,
+    'paidAmount': paidAmount,
+    'oldDebtPaid': oldDebtPaid,
+  };
 
   factory Purchase.fromJson(Map<String, dynamic> j) => Purchase(
-        id: _i(j['id']),
-        productId: _i(j['productId']),
-        productName: j['productName'] as String,
-        quantity: _d(j['quantity']),
-        price: _d(j['price']),
-        date: DateTime.parse(j['date'] as String),
-        unit: j['unit'] as String? ?? soldUnit,
-        unitLabel: j['unitLabel'] as String? ?? '',
-        bagWeightKg: _d(j['bagWeightKg']),
-        supplierId: (j['supplierId'] as num?)?.toInt(),
-        paidAmount: (j['paidAmount'] as num?)?.toDouble(),
-        oldDebtPaid: _d(j['oldDebtPaid']),
-      );
+    id: _i(j['id']),
+    productId: _i(j['productId']),
+    productName: j['productName'] as String,
+    quantity: _d(j['quantity']),
+    price: _d(j['price']),
+    date: DateTime.parse(j['date'] as String),
+    unit: j['unit'] as String? ?? soldUnit,
+    unitLabel: j['unitLabel'] as String? ?? '',
+    bagWeightKg: _d(j['bagWeightKg']),
+    supplierId: (j['supplierId'] as num?)?.toInt(),
+    paidAmount: (j['paidAmount'] as num?)?.toDouble(),
+    oldDebtPaid: _d(j['oldDebtPaid']),
+  );
 }
 
 class Customer {
@@ -497,24 +531,30 @@ class Customer {
     this.creditLimit = 0,
     this.openingBalance = 0,
   });
-  Customer withOpening(double v) =>
-      Customer(id: id, name: name, phone: phone, page: page, creditLimit: creditLimit, openingBalance: v);
+  Customer withOpening(double v) => Customer(
+    id: id,
+    name: name,
+    phone: phone,
+    page: page,
+    creditLimit: creditLimit,
+    openingBalance: v,
+  );
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'phone': phone,
-        'page': page,
-        'creditLimit': creditLimit,
-        'openingBalance': openingBalance,
-      };
+    'id': id,
+    'name': name,
+    'phone': phone,
+    'page': page,
+    'creditLimit': creditLimit,
+    'openingBalance': openingBalance,
+  };
   factory Customer.fromJson(Map<String, dynamic> j) => Customer(
-        id: _i(j['id']),
-        name: j['name'] as String,
-        phone: j['phone'] as String? ?? '',
-        page: j['page'] as String? ?? '',
-        creditLimit: _d(j['creditLimit']),
-        openingBalance: _d(j['openingBalance']),
-      );
+    id: _i(j['id']),
+    name: j['name'] as String,
+    phone: j['phone'] as String? ?? '',
+    page: j['page'] as String? ?? '',
+    creditLimit: _d(j['creditLimit']),
+    openingBalance: _d(j['openingBalance']),
+  );
 }
 
 class AppUser {
@@ -529,19 +569,19 @@ class AppUser {
   });
   bool get isManager => role == roleManager;
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'username': username,
-        'role': role,
-        'salt': salt,
-        'hash': hash,
-      };
+    'id': id,
+    'username': username,
+    'role': role,
+    'salt': salt,
+    'hash': hash,
+  };
   factory AppUser.fromJson(Map<String, dynamic> j) => AppUser(
-        id: _i(j['id']),
-        username: j['username'] as String,
-        role: j['role'] as String,
-        salt: j['salt'] as String,
-        hash: j['hash'] as String,
-      );
+    id: _i(j['id']),
+    username: j['username'] as String,
+    role: j['role'] as String,
+    salt: j['salt'] as String,
+    hash: j['hash'] as String,
+  );
 }
 
 class AppSettings {
@@ -575,34 +615,34 @@ class AppSettings {
     this.archiveCutoff = '',
   }) : archive = archive ?? [];
   Map<String, dynamic> toJson() => {
-        'darkMode': darkMode,
-        'storeName': storeName,
-        'thanksText': thanksText,
-        'storeAddress': storeAddress,
-        'storePhone': storePhone,
-        'companyLine': companyLine,
-        'storeLogo': storeLogo,
-        'alertsOn': alertsOn,
-        'alertHour': alertHour,
-        'archive': archive.map((e) => e.toJson()).toList(),
-        'archiveCutoff': archiveCutoff,
-      };
+    'darkMode': darkMode,
+    'storeName': storeName,
+    'thanksText': thanksText,
+    'storeAddress': storeAddress,
+    'storePhone': storePhone,
+    'companyLine': companyLine,
+    'storeLogo': storeLogo,
+    'alertsOn': alertsOn,
+    'alertHour': alertHour,
+    'archive': archive.map((e) => e.toJson()).toList(),
+    'archiveCutoff': archiveCutoff,
+  };
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
-        darkMode: j['darkMode'] as bool? ?? false,
-        storeName: j['storeName'] as String? ?? 'HAZEM&KAREEM',
-        thanksText: j['thanksText'] as String? ?? 'شكراً لتعاملكم معنا',
-        storeAddress: j['storeAddress'] as String? ?? '',
-        storePhone: j['storePhone'] as String? ?? '',
-        companyLine: j['companyLine'] as String? ?? '',
-        storeLogo: j['storeLogo'] as String? ?? '',
-        alertsOn: j['alertsOn'] as bool? ?? true,
-        alertHour: ((j['alertHour'] as num?)?.toInt() ?? 8).clamp(0, 23),
-        archive: [
-          for (final e in (j['archive'] as List? ?? const []))
-            MonthSummary.fromJson((e as Map).cast<String, dynamic>()),
-        ],
-        archiveCutoff: j['archiveCutoff'] as String? ?? '',
-      );
+    darkMode: j['darkMode'] as bool? ?? false,
+    storeName: j['storeName'] as String? ?? 'HAZEM&KAREEM',
+    thanksText: j['thanksText'] as String? ?? 'شكراً لتعاملكم معنا',
+    storeAddress: j['storeAddress'] as String? ?? '',
+    storePhone: j['storePhone'] as String? ?? '',
+    companyLine: j['companyLine'] as String? ?? '',
+    storeLogo: j['storeLogo'] as String? ?? '',
+    alertsOn: j['alertsOn'] as bool? ?? true,
+    alertHour: ((j['alertHour'] as num?)?.toInt() ?? 8).clamp(0, 23),
+    archive: [
+      for (final e in (j['archive'] as List? ?? const []))
+        MonthSummary.fromJson((e as Map).cast<String, dynamic>()),
+    ],
+    archiveCutoff: j['archiveCutoff'] as String? ?? '',
+  );
 }
 
 /// تحصيل دفعة من عميل (بتقلل المديونية).
@@ -620,21 +660,21 @@ class Payment {
     this.cashier = '',
   });
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'customerId': customerId,
-        'amount': amount,
-        'date': date.toIso8601String(),
-        'note': note,
-        'cashier': cashier,
-      };
+    'id': id,
+    'customerId': customerId,
+    'amount': amount,
+    'date': date.toIso8601String(),
+    'note': note,
+    'cashier': cashier,
+  };
   factory Payment.fromJson(Map<String, dynamic> j) => Payment(
-        id: _i(j['id']),
-        customerId: _i(j['customerId']),
-        amount: _d(j['amount']),
-        date: DateTime.parse(j['date'] as String),
-        note: j['note'] as String? ?? '',
-        cashier: j['cashier'] as String? ?? '',
-      );
+    id: _i(j['id']),
+    customerId: _i(j['customerId']),
+    amount: _d(j['amount']),
+    date: DateTime.parse(j['date'] as String),
+    note: j['note'] as String? ?? '',
+    cashier: j['cashier'] as String? ?? '',
+  );
 }
 
 /// دين مضاف يدويًا على عميل (فاتورة اتنسي أجلها أو مبلغ مستحق من غير فاتورة). بيزوّد المديونية.
@@ -652,21 +692,21 @@ class DebtAdd {
     this.cashier = '',
   });
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'customerId': customerId,
-        'amount': amount,
-        'date': date.toIso8601String(),
-        'note': note,
-        'cashier': cashier,
-      };
+    'id': id,
+    'customerId': customerId,
+    'amount': amount,
+    'date': date.toIso8601String(),
+    'note': note,
+    'cashier': cashier,
+  };
   factory DebtAdd.fromJson(Map<String, dynamic> j) => DebtAdd(
-        id: _i(j['id']),
-        customerId: _i(j['customerId']),
-        amount: _d(j['amount']),
-        date: DateTime.parse(j['date'] as String),
-        note: j['note'] as String? ?? '',
-        cashier: j['cashier'] as String? ?? '',
-      );
+    id: _i(j['id']),
+    customerId: _i(j['customerId']),
+    amount: _d(j['amount']),
+    date: DateTime.parse(j['date'] as String),
+    note: j['note'] as String? ?? '',
+    cashier: j['cashier'] as String? ?? '',
+  );
 }
 
 /// دين مضاف يدويًا للمورد (مشتريات اتنسي أجلها أو مبلغ مستحق للمورد من غير فاتورة مشتريات).
@@ -684,21 +724,21 @@ class SupplierDebtAdd {
     this.cashier = '',
   });
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'supplierId': supplierId,
-        'amount': amount,
-        'date': date.toIso8601String(),
-        'note': note,
-        'cashier': cashier,
-      };
+    'id': id,
+    'supplierId': supplierId,
+    'amount': amount,
+    'date': date.toIso8601String(),
+    'note': note,
+    'cashier': cashier,
+  };
   factory SupplierDebtAdd.fromJson(Map<String, dynamic> j) => SupplierDebtAdd(
-        id: _i(j['id']),
-        supplierId: _i(j['supplierId']),
-        amount: _d(j['amount']),
-        date: DateTime.parse(j['date'] as String),
-        note: j['note'] as String? ?? '',
-        cashier: j['cashier'] as String? ?? '',
-      );
+    id: _i(j['id']),
+    supplierId: _i(j['supplierId']),
+    amount: _d(j['amount']),
+    date: DateTime.parse(j['date'] as String),
+    note: j['note'] as String? ?? '',
+    cashier: j['cashier'] as String? ?? '',
+  );
 }
 
 class Supplier {
@@ -707,15 +747,26 @@ class Supplier {
 
   /// رصيد مرحّل من مشتريات اتأرشفت (بيتحسب تلقائي وقت الأرشفة).
   final double openingBalance;
-  const Supplier({required this.id, required this.name, this.phone = '', this.openingBalance = 0});
-  Supplier withOpening(double v) => Supplier(id: id, name: name, phone: phone, openingBalance: v);
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'phone': phone, 'openingBalance': openingBalance};
+  const Supplier({
+    required this.id,
+    required this.name,
+    this.phone = '',
+    this.openingBalance = 0,
+  });
+  Supplier withOpening(double v) =>
+      Supplier(id: id, name: name, phone: phone, openingBalance: v);
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'phone': phone,
+    'openingBalance': openingBalance,
+  };
   factory Supplier.fromJson(Map<String, dynamic> j) => Supplier(
-        id: _i(j['id']),
-        name: j['name'] as String,
-        phone: j['phone'] as String? ?? '',
-        openingBalance: _d(j['openingBalance']),
-      );
+    id: _i(j['id']),
+    name: j['name'] as String,
+    phone: j['phone'] as String? ?? '',
+    openingBalance: _d(j['openingBalance']),
+  );
 }
 
 /// ملخص شهر اتأرشفت فواتيره: الإجماليات بس، من غير أي فاتورة.
@@ -736,27 +787,27 @@ class MonthSummary {
   int get monthNo => int.tryParse(month.split('-').last) ?? 0;
 
   MonthSummary plus(MonthSummary o) => MonthSummary(
-        month: month,
-        sales: money(sales + o.sales),
-        purchases: money(purchases + o.purchases),
-        profit: money(profit + o.profit),
-        invoices: invoices + o.invoices,
-      );
+    month: month,
+    sales: money(sales + o.sales),
+    purchases: money(purchases + o.purchases),
+    profit: money(profit + o.profit),
+    invoices: invoices + o.invoices,
+  );
 
   Map<String, dynamic> toJson() => {
-        'month': month,
-        'sales': sales,
-        'purchases': purchases,
-        'profit': profit,
-        'invoices': invoices,
-      };
+    'month': month,
+    'sales': sales,
+    'purchases': purchases,
+    'profit': profit,
+    'invoices': invoices,
+  };
   factory MonthSummary.fromJson(Map<String, dynamic> j) => MonthSummary(
-        month: j['month'] as String? ?? '',
-        sales: _d(j['sales']),
-        purchases: _d(j['purchases']),
-        profit: _d(j['profit']),
-        invoices: _i(j['invoices']),
-      );
+    month: j['month'] as String? ?? '',
+    sales: _d(j['sales']),
+    purchases: _d(j['purchases']),
+    profit: _d(j['profit']),
+    invoices: _i(j['invoices']),
+  );
 }
 
 /// دفعة للمورد (بتقلل اللي عليك له).
@@ -774,21 +825,21 @@ class SupplierPayment {
     this.cashier = '',
   });
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'supplierId': supplierId,
-        'amount': amount,
-        'date': date.toIso8601String(),
-        'note': note,
-        'cashier': cashier,
-      };
+    'id': id,
+    'supplierId': supplierId,
+    'amount': amount,
+    'date': date.toIso8601String(),
+    'note': note,
+    'cashier': cashier,
+  };
   factory SupplierPayment.fromJson(Map<String, dynamic> j) => SupplierPayment(
-        id: _i(j['id']),
-        supplierId: _i(j['supplierId']),
-        amount: _d(j['amount']),
-        date: DateTime.parse(j['date'] as String),
-        note: j['note'] as String? ?? '',
-        cashier: j['cashier'] as String? ?? '',
-      );
+    id: _i(j['id']),
+    supplierId: _i(j['supplierId']),
+    amount: _d(j['amount']),
+    date: DateTime.parse(j['date'] as String),
+    note: j['note'] as String? ?? '',
+    cashier: j['cashier'] as String? ?? '',
+  );
 }
 
 class Expense {
@@ -805,21 +856,21 @@ class Expense {
     this.cashier = '',
   });
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'date': date.toIso8601String(),
-        'category': category,
-        'amount': amount,
-        'note': note,
-        'cashier': cashier,
-      };
+    'id': id,
+    'date': date.toIso8601String(),
+    'category': category,
+    'amount': amount,
+    'note': note,
+    'cashier': cashier,
+  };
   factory Expense.fromJson(Map<String, dynamic> j) => Expense(
-        id: _i(j['id']),
-        date: DateTime.parse(j['date'] as String),
-        category: j['category'] as String? ?? '',
-        amount: _d(j['amount']),
-        note: j['note'] as String? ?? '',
-        cashier: j['cashier'] as String? ?? '',
-      );
+    id: _i(j['id']),
+    date: DateTime.parse(j['date'] as String),
+    category: j['category'] as String? ?? '',
+    amount: _d(j['amount']),
+    note: j['note'] as String? ?? '',
+    cashier: j['cashier'] as String? ?? '',
+  );
 }
 
 /// مرتجع من فاتورة. أسعار البنود هنا هي السعر الفعلي بعد توزيع الخصم، فمجموعها = المبلغ المرتجع.
@@ -853,31 +904,33 @@ class SaleReturn {
   double get cashRefund => money(refund - creditReduction);
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'saleNumber': saleNumber,
-        'customerId': customerId,
-        'date': date.toIso8601String(),
-        'items': items.map((e) => e.toJson()).toList(),
-        'indexes': indexes,
-        'refund': refund,
-        'creditReduction': creditReduction,
-        'profitLoss': profitLoss,
-        'cashier': cashier,
-        'note': note,
-      };
+    'id': id,
+    'saleNumber': saleNumber,
+    'customerId': customerId,
+    'date': date.toIso8601String(),
+    'items': items.map((e) => e.toJson()).toList(),
+    'indexes': indexes,
+    'refund': refund,
+    'creditReduction': creditReduction,
+    'profitLoss': profitLoss,
+    'cashier': cashier,
+    'note': note,
+  };
   factory SaleReturn.fromJson(Map<String, dynamic> j) => SaleReturn(
-        id: _i(j['id']),
-        saleNumber: _i(j['saleNumber']),
-        customerId: (j['customerId'] as num?)?.toInt(),
-        date: DateTime.parse(j['date'] as String),
-        items: (j['items'] as List).map((e) => SaleItem.fromJson(e as Map<String, dynamic>)).toList(),
-        indexes: (j['indexes'] as List).map((e) => (e as num).toInt()).toList(),
-        refund: _d(j['refund']),
-        creditReduction: _d(j['creditReduction']),
-        profitLoss: _d(j['profitLoss']),
-        cashier: j['cashier'] as String? ?? '',
-        note: j['note'] as String? ?? '',
-      );
+    id: _i(j['id']),
+    saleNumber: _i(j['saleNumber']),
+    customerId: (j['customerId'] as num?)?.toInt(),
+    date: DateTime.parse(j['date'] as String),
+    items: (j['items'] as List)
+        .map((e) => SaleItem.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    indexes: (j['indexes'] as List).map((e) => (e as num).toInt()).toList(),
+    refund: _d(j['refund']),
+    creditReduction: _d(j['creditReduction']),
+    profitLoss: _d(j['profitLoss']),
+    cashier: j['cashier'] as String? ?? '',
+    note: j['note'] as String? ?? '',
+  );
 }
 
 /// قفل وردية / يوم لكاشير معيّن.
@@ -885,7 +938,14 @@ class Shift {
   final int id;
   final String cashier, note;
   final DateTime from, to;
-  final double opening, cashSales, collections, refunds, expenses, supplierPaid, expected, counted;
+  final double opening,
+      cashSales,
+      collections,
+      refunds,
+      expenses,
+      supplierPaid,
+      expected,
+      counted;
   const Shift({
     required this.id,
     required this.cashier,
@@ -903,35 +963,35 @@ class Shift {
   });
   double get difference => money(counted - expected);
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'cashier': cashier,
-        'note': note,
-        'from': from.toIso8601String(),
-        'to': to.toIso8601String(),
-        'opening': opening,
-        'cashSales': cashSales,
-        'collections': collections,
-        'refunds': refunds,
-        'expenses': expenses,
-        'supplierPaid': supplierPaid,
-        'expected': expected,
-        'counted': counted,
-      };
+    'id': id,
+    'cashier': cashier,
+    'note': note,
+    'from': from.toIso8601String(),
+    'to': to.toIso8601String(),
+    'opening': opening,
+    'cashSales': cashSales,
+    'collections': collections,
+    'refunds': refunds,
+    'expenses': expenses,
+    'supplierPaid': supplierPaid,
+    'expected': expected,
+    'counted': counted,
+  };
   factory Shift.fromJson(Map<String, dynamic> j) => Shift(
-        id: _i(j['id']),
-        cashier: j['cashier'] as String? ?? '',
-        note: j['note'] as String? ?? '',
-        from: DateTime.parse(j['from'] as String),
-        to: DateTime.parse(j['to'] as String),
-        opening: _d(j['opening']),
-        cashSales: _d(j['cashSales']),
-        collections: _d(j['collections']),
-        refunds: _d(j['refunds']),
-        expenses: _d(j['expenses']),
-        supplierPaid: _d(j['supplierPaid']),
-        expected: _d(j['expected']),
-        counted: _d(j['counted']),
-      );
+    id: _i(j['id']),
+    cashier: j['cashier'] as String? ?? '',
+    note: j['note'] as String? ?? '',
+    from: DateTime.parse(j['from'] as String),
+    to: DateTime.parse(j['to'] as String),
+    opening: _d(j['opening']),
+    cashSales: _d(j['cashSales']),
+    collections: _d(j['collections']),
+    refunds: _d(j['refunds']),
+    expenses: _d(j['expenses']),
+    supplierPaid: _d(j['supplierPaid']),
+    expected: _d(j['expected']),
+    counted: _d(j['counted']),
+  );
 }
 
 /// سجل النشاط: مين عمل إيه ومتى.
@@ -958,21 +1018,21 @@ class LogEntry {
       usernamesByUid[userUid] ?? user;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'date': date.toIso8601String(),
-        'user': user,
-        if (userUid.isNotEmpty) 'userUid': userUid,
-        if (actorRole.isNotEmpty) 'actorRole': actorRole,
-        'action': action,
-        'details': details,
-      };
+    'id': id,
+    'date': date.toIso8601String(),
+    'user': user,
+    if (userUid.isNotEmpty) 'userUid': userUid,
+    if (actorRole.isNotEmpty) 'actorRole': actorRole,
+    'action': action,
+    'details': details,
+  };
   factory LogEntry.fromJson(Map<String, dynamic> j) => LogEntry(
-        id: _i(j['id']),
-        date: DateTime.parse(j['date'] as String),
-        user: j['user'] as String? ?? '',
-        userUid: j['userUid'] as String? ?? j['cashierUid'] as String? ?? '',
-        actorRole: j['actorRole'] as String? ?? '',
-        action: j['action'] as String? ?? '',
-        details: j['details'] as String? ?? '',
-      );
+    id: _i(j['id']),
+    date: DateTime.parse(j['date'] as String),
+    user: j['user'] as String? ?? '',
+    userUid: j['userUid'] as String? ?? j['cashierUid'] as String? ?? '',
+    actorRole: j['actorRole'] as String? ?? '',
+    action: j['action'] as String? ?? '',
+    details: j['details'] as String? ?? '',
+  );
 }

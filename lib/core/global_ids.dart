@@ -46,12 +46,20 @@ String _groupDigits(String digits) {
   return parts.join('-');
 }
 
+int? legacyInvoiceSequence(int number) {
+  final no = deviceNoOfInvoice(number);
+  if (no < 1 || no > 26) return null;
+  final seq = number % invoiceStride;
+  return seq > 0 ? seq : null;
+}
+
 /// رقم الفاتورة زي ما يتعرض.
 ///
-/// الفواتير الجديدة أرقام عالمية طويلة وبتتعرض مجمّعة أربع أرقام أربع أرقام
-/// من غير حرف جهاز. الفواتير القديمة اللي اتعملت بنظام الحروف بتفضل معروضة
-/// زي ما هي علشان المراجع القديمة ما تتغيرش.
-String invoiceLabel(int number) {
+/// [number] هو المعرّف الداخلي الفريد وممكن يكون رقماً عالمياً طويلاً،
+/// لكن اللي يظهر للعميل هو [invoiceNo] القصير من عدّاد الفواتير.
+/// الفواتير القديمة بنظام الحروف بتفضل معروضة زي ما هي.
+String invoiceLabel(int number, [int? invoiceNo]) {
+  if (invoiceNo != null && invoiceNo > 0) return '$invoiceNo';
   if (isGlobalId(number)) return _groupDigits('$number');
   final no = deviceNoOfInvoice(number);
   if (no >= 1 && no <= 26) {

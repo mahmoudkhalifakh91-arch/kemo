@@ -11,7 +11,8 @@ import 'core/pos_data.dart' show PosException;
 const _profileKey = 'khalifa_auth_profile_v1';
 const _sessionKey = 'khalifa_fb_session_v1';
 const _timeout = Duration(seconds: 20);
-const _fs = 'https://firestore.googleapis.com/v1/projects/$firebaseProjectId/databases/(default)/documents';
+const _fs =
+    'https://firestore.googleapis.com/v1/projects/$firebaseProjectId/databases/(default)/documents';
 
 /// خطأ راجع من Firebase (كود زي EMAIL_EXISTS أو حالة HTTP).
 class _FbError implements Exception {
@@ -44,17 +45,23 @@ class _NoSession implements Exception {
 }
 
 class _Session {
-  _Session(this.uid, this.email, this.idToken, this.refreshToken, this.expiresAt);
+  _Session(
+    this.uid,
+    this.email,
+    this.idToken,
+    this.refreshToken,
+    this.expiresAt,
+  );
   final String uid, email, idToken, refreshToken;
   final DateTime expiresAt;
 
   Map<String, dynamic> toJson() => {
-        'uid': uid,
-        'email': email,
-        'idToken': idToken,
-        'refreshToken': refreshToken,
-        'expiresAt': expiresAt.millisecondsSinceEpoch,
-      };
+    'uid': uid,
+    'email': email,
+    'idToken': idToken,
+    'refreshToken': refreshToken,
+    'expiresAt': expiresAt.millisecondsSinceEpoch,
+  };
 
   static _Session? decode(String? raw) {
     if (raw == null) return null;
@@ -74,12 +81,14 @@ class _Session {
 
   /// من رد signIn / signUp / update بتاع Firebase Auth.
   static _Session fromAuth(Map<String, dynamic> r, String email) => _Session(
-        '${r['localId']}',
-        email,
-        '${r['idToken']}',
-        '${r['refreshToken']}',
-        DateTime.now().add(Duration(seconds: int.tryParse('${r['expiresIn']}') ?? 3600)),
-      );
+    '${r['localId']}',
+    email,
+    '${r['idToken']}',
+    '${r['refreshToken']}',
+    DateTime.now().add(
+      Duration(seconds: int.tryParse('${r['expiresIn']}') ?? 3600),
+    ),
+  );
 }
 
 /// تسجيل الدخول عن طريق Firebase Authentication، وبيانات المستخدم (الاسم والصلاحية والمحل)
@@ -91,9 +100,13 @@ class AuthService {
   AuthService._(this._prefs, this._session);
   final SharedPreferences _prefs;
   _Session? _session;
+  List<Map<String, dynamic>>? _usersCache;
+  DateTime? _usersCacheAt;
+  String? _usersCacheKey;
 
   static Future<AuthService> init() async {
-    if (firebaseApiKey.startsWith('PUT_') || firebaseProjectId.startsWith('PUT_')) {
+    if (firebaseApiKey.startsWith('PUT_') ||
+        firebaseProjectId.startsWith('PUT_')) {
       throw StateError('Firebase config missing in lib/config.dart');
     }
     final prefs = await SharedPreferences.getInstance();
@@ -121,22 +134,32 @@ class AuthService {
         final e = body['error'] as Map;
         msg = '${e['message'] ?? e['status'] ?? ''}';
       }
-      var code = RegExp(r'[A-Z][A-Z0-9_]+').firstMatch(msg)?.group(0) ?? 'HTTP_${r.statusCode}';
+      var code =
+          RegExp(r'[A-Z][A-Z0-9_]+').firstMatch(msg)?.group(0) ??
+          'HTTP_${r.statusCode}';
       if (msg.contains('API key')) code = 'API_KEY_INVALID';
-      if (msg.contains('blocked') || msg.contains('referer')) code = 'KEY_RESTRICTED';
+      if (msg.contains('blocked') || msg.contains('referer'))
+        code = 'KEY_RESTRICTED';
       throw _FbError(code, r.statusCode);
     }
     return body;
   }
 
   Map<String, String> _json([String? token]) => {
-        'Content-Type': 'application/json',
-        if (token != null) 'Authorization': 'Bearer $token',
-      };
+    'Content-Type': 'application/json',
+    if (token != null) 'Authorization': 'Bearer $token',
+  };
 
-  Future<Map<String, dynamic>> _auth(String method, Map<String, dynamic> body) async {
-    final uri = Uri.parse('https://identitytoolkit.googleapis.com/v1/accounts:$method?key=$firebaseApiKey');
-    final r = await _call(() => http.post(uri, headers: _json(), body: jsonEncode(body)));
+  Future<Map<String, dynamic>> _auth(
+    String method,
+    Map<String, dynamic> body,
+  ) async {
+    final uri = Uri.parse(
+      'https://identitytoolkit.googleapis.com/v1/accounts:$method?key=$firebaseApiKey',
+    );
+    final r = await _call(
+      () => http.post(uri, headers: _json(), body: jsonEncode(body)),
+    );
     return (r as Map).cast<String, dynamic>();
   }
 
@@ -153,20 +176,29 @@ class AuthService {
   Future<String> _token() async {
     final s = _session;
     if (s == null) throw const _NoSession();
-    if (s.expiresAt.isAfter(DateTime.now().add(const Duration(minutes: 1)))) return s.idToken;
+    if (s.expiresAt.isAfter(DateTime.now().add(const Duration(minutes: 1))))
+      return s.idToken;
     try {
-      final uri = Uri.parse('https://securetoken.googleapis.com/v1/token?key=$firebaseApiKey');
-      final r = (await _call(() => http.post(uri, body: {
+      final uri = Uri.parse(
+        'https://securetoken.googleapis.com/v1/token?key=$firebaseApiKey',
+      );
+      final r = (await _call(
+        () => http.post(
+          uri,
+          body: {
             'grant_type': 'refresh_token',
             'refresh_token': s.refreshToken,
-          })) as Map)
-          .cast<String, dynamic>();
+          },
+        ),
+      ) as Map).cast<String, dynamic>();
       final next = _Session(
         s.uid,
         s.email,
         '${r['id_token']}',
         '${r['refresh_token'] ?? s.refreshToken}',
-        DateTime.now().add(Duration(seconds: int.tryParse('${r['expires_in']}') ?? 3600)),
+        DateTime.now().add(
+          Duration(seconds: int.tryParse('${r['expires_in']}') ?? 3600),
+        ),
       );
       await _saveSession(next);
       return next.idToken;
@@ -199,7 +231,9 @@ class AuthService {
     if (uid == null) throw const _NoSession();
     final token = await _token();
     try {
-      final r = await _call(() => http.get(Uri.parse('$_fs/users/$uid'), headers: _json(token)));
+      final r = await _call(
+        () => http.get(Uri.parse('$_fs/users/$uid'), headers: _json(token)),
+      );
       return _readDoc(r as Map);
     } on _FbError catch (e) {
       if (e.status == 404) return null;
@@ -266,7 +300,11 @@ class AuthService {
       final headers = _json(token);
       final Future<http.Response> req = method == 'GET'
           ? http.get(uri, headers: headers)
-          : http.post(uri, headers: headers, body: jsonEncode(body ?? const <String, dynamic>{}));
+          : http.post(
+              uri,
+              headers: headers,
+              body: jsonEncode(body ?? const <String, dynamic>{}),
+            );
       r = await req.timeout(const Duration(seconds: 40));
     } catch (_) {
       throw FsException(0, 'OFFLINE');
@@ -294,11 +332,19 @@ class AuthService {
   Future<List<Map<String, dynamic>>> listUsers() async {
     try {
       final shop = await _shopId();
+      final cacheKey = '${currentUid}|$shop';
+      final cachedAt = _usersCacheAt;
+      if (_usersCache != null &&
+          _usersCacheKey == cacheKey &&
+          cachedAt != null &&
+          DateTime.now().difference(cachedAt) < const Duration(minutes: 10)) {
+        return [for (final user in _usersCache!) Map<String, dynamic>.of(user)];
+      }
       final token = await _token();
       final query = {
         'structuredQuery': {
           'from': [
-            {'collectionId': 'users'}
+            {'collectionId': 'users'},
           ],
           'where': {
             'fieldFilter': {
@@ -309,16 +355,29 @@ class AuthService {
           },
         },
       };
-      final r = await _call(() => http.post(Uri.parse('$_fs:runQuery'), headers: _json(token), body: jsonEncode(query)));
+      final r = await _call(
+        () => http.post(
+          Uri.parse('$_fs:runQuery'),
+          headers: _json(token),
+          body: jsonEncode(query),
+        ),
+      );
       final rows = <Map<String, dynamic>>[];
       for (final e in (r as List)) {
         final doc = (e as Map)['document'];
         if (doc is Map) rows.add(_readDoc(doc));
       }
       // حساب المطوّر مخفي عن كل المستخدمين (حتى المدير)
-      rows.removeWhere((r) => isDeveloperAccount('${r['username']}') || isDeveloperAccount('${r['email'] ?? ''}'));
+      rows.removeWhere(
+        (r) =>
+            isDeveloperAccount('${r['username']}') ||
+            isDeveloperAccount('${r['email'] ?? ''}'),
+      );
       rows.sort((a, b) => '${a['username']}'.compareTo('${b['username']}'));
-      return rows;
+      _usersCache = rows;
+      _usersCacheAt = DateTime.now();
+      _usersCacheKey = cacheKey;
+      return [for (final user in rows) Map<String, dynamic>.of(user)];
     } on PosException {
       rethrow;
     } catch (_) {
@@ -331,14 +390,20 @@ class AuthService {
     try {
       switch (body['action']) {
         case 'create':
-          return await _createUser(body);
+          await _createUser(body);
+          break;
         case 'active':
-          return await _setActive('${body['id']}', body['active'] == true);
+          await _setActive('${body['id']}', body['active'] == true);
+          break;
         case 'delete':
-          return await _deleteUser('${body['id']}');
+          await _deleteUser('${body['id']}');
+          break;
         default:
           throw PosException('عملية غير معروفة');
       }
+      _usersCache = null;
+      _usersCacheAt = null;
+      _usersCacheKey = null;
     } on PosException {
       rethrow;
     } on _Offline {
@@ -354,7 +419,9 @@ class AuthService {
   PosException _signUpError(String code) {
     switch (code) {
       case 'EMAIL_EXISTS':
-        return PosException('اسم المستخدم مستخدم قبل كده (حتى لو اتحذف). اختار اسم تاني');
+        return PosException(
+          'اسم المستخدم مستخدم قبل كده (حتى لو اتحذف). اختار اسم تاني',
+        );
       case 'WEAK_PASSWORD':
         return PosException('كلمة المرور 6 حروف على الأقل');
       case 'OPERATION_NOT_ALLOWED':
@@ -370,7 +437,9 @@ class AuthService {
     final username = '${body['username'] ?? ''}'.trim().toLowerCase();
     final password = '${body['password'] ?? ''}';
     if (!RegExp(r'^[a-z0-9][a-z0-9_-]{2,29}$').hasMatch(username)) {
-      throw PosException('اسم المستخدم 3 حروف إنجليزي أو أرقام على الأقل، من غير مسافات');
+      throw PosException(
+        'اسم المستخدم 3 حروف إنجليزي أو أرقام على الأقل، من غير مسافات',
+      );
     }
     if (password.length < 6) throw PosException('كلمة المرور 6 حروف على الأقل');
     final role = body['role'] == 'manager' ? 'manager' : 'employee';
@@ -400,7 +469,13 @@ class AuthService {
       },
     };
     try {
-      await _call(() => http.patch(Uri.parse('$_fs/users/$newUid'), headers: _json(managerToken), body: jsonEncode(doc)));
+      await _call(
+        () => http.patch(
+          Uri.parse('$_fs/users/$newUid'),
+          headers: _json(managerToken),
+          body: jsonEncode(doc),
+        ),
+      );
     } catch (_) {
       try {
         await _auth('delete', {'idToken': created['idToken']});
@@ -415,10 +490,14 @@ class AuthService {
     if (id == currentUid) throw PosException('مينفعش تحذف حسابك');
     final token = await _token();
     try {
-      await _call(() => http.delete(Uri.parse('$_fs/users/$id'), headers: _json(token)));
+      await _call(
+        () => http.delete(Uri.parse('$_fs/users/$id'), headers: _json(token)),
+      );
     } on _FbError catch (e) {
       if (e.status == 403) {
-        throw PosException('مش مسموح. تأكد إنك مدير وإنك نشرت firestore.rules الجديدة (Rules > Publish)');
+        throw PosException(
+          'مش مسموح. تأكد إنك مدير وإنك نشرت firestore.rules الجديدة (Rules > Publish)',
+        );
       }
       if (e.status == 404) throw PosException('المستخدم مش موجود');
       rethrow;
@@ -435,9 +514,12 @@ class AuthService {
       },
     };
     try {
-      await _call(() => http.patch(uri, headers: _json(token), body: jsonEncode(doc)));
+      await _call(
+        () => http.patch(uri, headers: _json(token), body: jsonEncode(doc)),
+      );
     } on _FbError catch (e) {
-      if (e.status == 403 || e.status == 404) throw PosException('تعذّر تغيير حالة الحساب');
+      if (e.status == 403 || e.status == 404)
+        throw PosException('تعذّر تغيير حالة الحساب');
       rethrow;
     }
   }
@@ -447,11 +529,15 @@ class AuthService {
   /// إرسال رابط استرجاع كلمة المرور على الإيميل (للحسابات اللي بإيميل حقيقي بس).
   Future<void> sendResetCode(String identifier) async {
     final email = identifier.trim();
-    if (!email.contains('@') || email.toLowerCase().endsWith('@$employeeEmailDomain')) {
+    if (!email.contains('@') ||
+        email.toLowerCase().endsWith('@$employeeEmailDomain')) {
       throw PosException('اكتب إيميلك الأول. لو بتدخل باسم مستخدم، كلم المدير');
     }
     try {
-      await _auth('sendOobCode', {'requestType': 'PASSWORD_RESET', 'email': email});
+      await _auth('sendOobCode', {
+        'requestType': 'PASSWORD_RESET',
+        'email': email,
+      });
     } on _FbError catch (e) {
       switch (e.code) {
         case 'EMAIL_NOT_FOUND':
@@ -470,7 +556,8 @@ class AuthService {
 
   /// تغيير كلمة مرور المستخدم الحالي (لازم كلمة المرور الحالية).
   Future<void> changeMyPassword(String current, String next) async {
-    if (next.length < 6) throw PosException('كلمة المرور الجديدة 6 حروف على الأقل');
+    if (next.length < 6)
+      throw PosException('كلمة المرور الجديدة 6 حروف على الأقل');
     final s = _session;
     if (s == null) throw PosException('سجل دخول الأول');
     try {
@@ -484,7 +571,9 @@ class AuthService {
         'password': next,
         'returnSecureToken': true,
       });
-      await _saveSession(_Session.fromAuth({...r, 'localId': r['localId'] ?? s.uid}, s.email));
+      await _saveSession(
+        _Session.fromAuth({...r, 'localId': r['localId'] ?? s.uid}, s.email),
+      );
     } on _FbError catch (e) {
       switch (e.code) {
         case 'INVALID_LOGIN_CREDENTIALS':
@@ -503,12 +592,12 @@ class AuthService {
   // ---------- الجلسة ----------
 
   AppUser _toUser(Map<String, dynamic> p) => AppUser(
-        id: 0,
-        username: p['username'] as String,
-        role: p['role'] == 'manager' ? roleManager : roleEmployee,
-        salt: '',
-        hash: '',
-      );
+    id: 0,
+    username: p['username'] as String,
+    role: p['role'] == 'manager' ? roleManager : roleEmployee,
+    salt: '',
+    hash: '',
+  );
 
   /// المستخدم المحفوظ من آخر دخول (من غير اتصال). null = لازم يسجل دخول.
   AppUser? restoreUser() {
@@ -546,7 +635,10 @@ class AuthService {
         await signOut();
         throw PosException('الحساب ده موقوف، كلم المدير');
       }
-      await _prefs.setString(_profileKey, jsonEncode({...p, 'uid': _session!.uid}));
+      await _prefs.setString(
+        _profileKey,
+        jsonEncode({...p, 'uid': _session!.uid}),
+      );
       return _toUser(p);
     } on PosException {
       rethrow;
@@ -564,11 +656,15 @@ class AuthService {
         case 'TOO_MANY_ATTEMPTS_TRY_LATER':
           throw PosException('محاولات كتير، جرّب بعد شوية');
         case 'OPERATION_NOT_ALLOWED':
-          throw PosException('فعّل Email/Password من Firebase > Authentication');
+          throw PosException(
+            'فعّل Email/Password من Firebase > Authentication',
+          );
         case 'API_KEY_INVALID':
           throw PosException('مفتاح Firebase غلط في lib/config.dart');
         case 'KEY_RESTRICTED':
-          throw PosException('مفتاح Firebase مقيّد. استخدم Web API Key بدون قيود تطبيقات');
+          throw PosException(
+            'مفتاح Firebase مقيّد. استخدم Web API Key بدون قيود تطبيقات',
+          );
         case 'HTTP_403':
           throw PosException('الحساب مش مربوط بمحل، كلم المدير');
         default:
@@ -577,7 +673,9 @@ class AuthService {
     } on _NoSession {
       throw PosException('تعذّر تسجيل الدخول');
     } on _Offline {
-      throw PosException('تعذّر الاتصال بالإنترنت. أول تسجيل دخول على الجهاز يحتاج نت');
+      throw PosException(
+        'تعذّر الاتصال بالإنترنت. أول تسجيل دخول على الجهاز يحتاج نت',
+      );
     }
   }
 
@@ -588,7 +686,10 @@ class AuthService {
     try {
       final p = await _fetchProfile();
       if (p == null || p['active'] != true) return (user: null, revoked: true);
-      await _prefs.setString(_profileKey, jsonEncode({...p, 'uid': _session!.uid}));
+      await _prefs.setString(
+        _profileKey,
+        jsonEncode({...p, 'uid': _session!.uid}),
+      );
       return (user: _toUser(p), revoked: false);
     } on _NoSession {
       return (user: null, revoked: true);

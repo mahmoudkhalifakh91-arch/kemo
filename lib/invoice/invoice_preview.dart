@@ -101,7 +101,7 @@ class _InvoicePreviewState extends State<InvoicePreview> {
     return debt < 0 ? 0 : double.parse(debt.toStringAsFixed(2));
   }
 
-  String get _fileName => 'فاتورة-${invoiceLabel(widget.sale.number)}.pdf';
+  String get _fileName => 'فاتورة-${invoiceLabel(widget.sale.number, widget.sale.invoiceNo)}.pdf';
 
   String get _customerPhone {
     if (widget.sale.customerPhone.isNotEmpty) return widget.sale.customerPhone;
@@ -158,7 +158,7 @@ class _InvoicePreviewState extends State<InvoicePreview> {
     final st = widget.store.data.settings;
     final b = StringBuffer()
       ..writeln(st.storeName)
-      ..writeln('فاتورة رقم ${invoiceLabel(s.number)} - ${arDateTime(s.date)}')
+      ..writeln('فاتورة رقم ${invoiceLabel(s.number, s.invoiceNo)} - ${arDateTime(s.date)}')
       ..writeln('الإجمالي: ${egp(s.total)}');
     if (s.isCredit) {
       b
@@ -237,8 +237,8 @@ class _InvoicePreviewState extends State<InvoicePreview> {
             const SizedBox(width: 8),
             Text(
               _isDraft
-                  ? 'معاينة قبل الحفظ — ${invoiceLabel(widget.sale.number)}'
-                  : 'معاينة الفاتورة — ${invoiceLabel(widget.sale.number)}',
+                  ? 'معاينة قبل الحفظ — ${invoiceLabel(widget.sale.number, widget.sale.invoiceNo)}'
+                  : 'معاينة الفاتورة — ${invoiceLabel(widget.sale.number, widget.sale.invoiceNo)}',
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
             ),
           ],

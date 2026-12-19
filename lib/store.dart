@@ -5,7 +5,8 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'alerts.dart';
@@ -20,8 +21,9 @@ const _legacyDataKey = 'khalifa_pos_data_v1';
 const _dataKeyPrefix = 'khalifa_pos_data_v2_';
 const _legacyDataMigratedToKey = 'khalifa_pos_data_legacy_migrated_to';
 
-String _dataKeyForShop(String? shopId) =>
-    shopId == null || shopId.isEmpty ? _legacyDataKey : '$_dataKeyPrefix${Uri.encodeComponent(shopId)}';
+String _dataKeyForShop(String? shopId) => shopId == null || shopId.isEmpty
+    ? _legacyDataKey
+    : '$_dataKeyPrefix${Uri.encodeComponent(shopId)}';
 
 /// بيانات العميل والدفع اللي في سلة البيع الحالية.
 ///
@@ -46,15 +48,15 @@ class InvoiceDraft {
   String discountText, paidText, paymentMethod, note;
 
   InvoiceDraft copy() => InvoiceDraft(
-        customerId: customerId,
-        customerName: customerName,
-        customerPhone: customerPhone,
-        credit: credit,
-        discountText: discountText,
-        paidText: paidText,
-        paymentMethod: paymentMethod,
-        note: note,
-      );
+    customerId: customerId,
+    customerName: customerName,
+    customerPhone: customerPhone,
+    credit: credit,
+    discountText: discountText,
+    paidText: paidText,
+    paymentMethod: paymentMethod,
+    note: note,
+  );
 
   void assign(InvoiceDraft other) {
     customerId = other.customerId;
@@ -70,15 +72,20 @@ class InvoiceDraft {
   void reset() => assign(InvoiceDraft());
 }
 
-class PosStore extends ChangeNotifier with WidgetsBindingObserver implements SyncHost {
+class PosStore extends ChangeNotifier
+    with WidgetsBindingObserver
+    implements SyncHost {
   PosStore._(this._prefs, this.data, this.loadError, this._dataShopId);
 
   /// نسخة اختبار من غير مؤقتات أو مزامنة أو تسجيل دخول.
   PosStore.forTest(this._prefs, this.data, {this.user})
-      : loadError = null,
-        _dataShopId = null;
+    : loadError = null,
+      _dataShopId = null;
 
-  static ({PosData data, String? error}) _readData(SharedPreferences prefs, String? shopId) {
+  static ({PosData data, String? error}) _readData(
+    SharedPreferences prefs,
+    String? shopId,
+  ) {
     final key = _dataKeyForShop(shopId);
     var raw = prefs.getString(key);
     if (raw == null && key != _legacyDataKey) {
@@ -89,8 +96,10 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
         try {
           final legacySync = prefs.getString('khalifa_sync_v1');
           if (legacySync != null) {
-            final legacyShop = (jsonDecode(legacySync) as Map<String, dynamic>)['shop'];
-            if (legacyShop != null && legacyShop != shopId) legacyShopMatches = false;
+            final legacyShop =
+                (jsonDecode(legacySync) as Map<String, dynamic>)['shop'];
+            if (legacyShop != null && legacyShop != shopId)
+              legacyShopMatches = false;
           }
         } catch (_) {}
       }
@@ -104,9 +113,15 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
     }
     if (raw == null) return (data: PosData.empty(), error: null);
     try {
-      return (data: PosData.fromJson(jsonDecode(raw) as Map<String, dynamic>), error: null);
+      return (
+        data: PosData.fromJson(jsonDecode(raw) as Map<String, dynamic>),
+        error: null,
+      );
     } catch (_) {
-      return (data: PosData.empty(), error: 'تعذّر قراءة البيانات المحفوظة، تم تحميل بيانات جديدة');
+      return (
+        data: PosData.empty(),
+        error: 'تعذّر قراءة البيانات المحفوظة، تم تحميل بيانات جديدة',
+      );
     }
   }
 
@@ -134,8 +149,13 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && user != null) {
-      unawaited(sync?.syncNow(forcePull: true) ?? Future<void>.value());
+    if (state == AppLifecycleState.resumed) {
+      sync?.setForeground(true);
+    } else if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      // مفيش سحب دوري والتطبيق في الخلفية، علشان ما ناكلش قراءات على الفاضي.
+      sync?.setForeground(false);
     }
   }
 
@@ -160,12 +180,16 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
   }
 
   /// تسجيل الجهاز لاستقبال Push لما المستخدم يكون داخل والتنبيهات شغالة (أندرويد بس، ورخيصة لو مفيش تغيير).
-  void _syncPush() => unawaited(syncPush(user != null && data.settings.alertsOn));
+  void _syncPush() =>
+      unawaited(syncPush(user != null && data.settings.alertsOn));
 
   /// حفظ البيانات في التخزين المحلي للمتصفح.
   Future<void> _save() async {
     try {
-      await _prefs.setString(_dataKeyForShop(_dataShopId), jsonEncode(data.toJson()));
+      await _prefs.setString(
+        _dataKeyForShop(_dataShopId),
+        jsonEncode(data.toJson()),
+      );
       if (saveError != null) {
         saveError = null;
         notifyListeners();
@@ -178,7 +202,10 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
 
   final SharedPreferences _prefs;
   String? _dataShopId;
-  late final AlertEngine alerts = AlertEngine(_prefs, canSend: () => false); // Push بعيد متوقف على Spark
+  late final AlertEngine alerts = AlertEngine(
+    _prefs,
+    canSend: () => false,
+  ); // Push بعيد متوقف على Spark
   Timer? _alertTimer;
   @override
   PosData data;
@@ -204,7 +231,8 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
   /// الحقيقي حتى لو مدير تاني فتح السجل بعدها أو العملية اتزامنت من جهاز تاني.
   void _stampActor() {
     data.actor = user?.username ?? '';
-    data.actorUid = auth?.currentUid ?? (user == null ? '' : 'local:${user!.id}');
+    data.actorUid =
+        auth?.currentUid ?? (user == null ? '' : 'local:${user!.id}');
     data.actorRole = user?.role ?? '';
     data.actorIsManager = user?.isManager ?? false;
   }
@@ -269,7 +297,8 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
   }
 
   double availableStockFor(int productId) =>
-      (data.product(productId)?.stock ?? 0) + (_editingStockAllowance[productId] ?? 0);
+      (data.product(productId)?.stock ?? 0) +
+      (_editingStockAllowance[productId] ?? 0);
 
   double customerDebtForForm(int customerId) =>
       data.customerDebt(customerId, excludeSaleNumber: _editingSaleNumber);
@@ -316,7 +345,9 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
         credit: current.isCredit,
         discountText: current.discount > 0 ? num2(current.discount) : '',
         paidText: current.paidAmount == null ? '' : num2(current.paidAmount!),
-        paymentMethod: current.paymentMethod.isEmpty ? 'نقدي' : current.paymentMethod,
+        paymentMethod: current.paymentMethod.isEmpty
+            ? 'نقدي'
+            : current.paymentMethod,
         note: current.note,
       ),
     );
@@ -411,7 +442,8 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
       .fold<double>(0, (a, l) => a + l.stockUse);
 
   void _ensureStock(Product p, double needed) {
-    if (needed > availableStockFor(p.id) + 0.0001) throw PosException('الكمية غير كافية في المخزن');
+    if (needed > availableStockFor(p.id) + 0.0001)
+      throw PosException('الكمية غير كافية في المخزن');
   }
 
   void _trimCart() {
@@ -424,7 +456,9 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
       }
       if (l.stockUse > remaining + 0.0001) {
         final q = l.soldAs == soldBag
-            ? (l.bagWeightKg > 0 ? (remaining / l.bagWeightKg).floorToDouble() : 0.0)
+            ? (l.bagWeightKg > 0
+                  ? (remaining / l.bagWeightKg).floorToDouble()
+                  : 0.0)
             : money(remaining);
         if (q <= 0 || !l.quantityOk(q)) {
           cart.remove(l);
@@ -448,7 +482,8 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
         throw PosException('الكمية لازم تكون رقم صحيح');
       }
       final use = l.soldAs == soldBag ? q * l.bagWeightKg : q;
-      if (reservedStock(l.productId, exceptLine: l.id) + use > availableStockFor(l.productId) + 0.0001) {
+      if (reservedStock(l.productId, exceptLine: l.id) + use >
+          availableStockFor(l.productId) + 0.0001) {
         throw PosException('الكمية غير كافية في المخزن');
       }
       l.quantity = q;
@@ -465,7 +500,9 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
     if (p.isBulk) throw PosException('حدد الوزن أو عدد الشكائر أولاً');
     final soldAs = p.isMeter ? soldMeter : (p.isKilo ? soldKilo : soldUnit);
     _ensureStock(p, reservedStock(p.id) + 1);
-    final existing = cart.where((l) => l.productId == p.id && l.soldAs == soldAs).firstOrNull;
+    final existing = cart
+        .where((l) => l.productId == p.id && l.soldAs == soldAs)
+        .firstOrNull;
     if (existing != null) {
       existing.quantity = money(existing.quantity + 1);
     } else {
@@ -500,7 +537,12 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
     final use = bag ? qty * p.bagWeightKg : qty;
     _ensureStock(p, reservedStock(p.id) + use);
     final existing = (unitPrice == null && note.isEmpty)
-        ? cart.where((l) => l.productId == p.id && l.soldAs == soldAs && l.note.isEmpty).firstOrNull
+        ? cart
+              .where(
+                (l) =>
+                    l.productId == p.id && l.soldAs == soldAs && l.note.isEmpty,
+              )
+              .firstOrNull
         : null;
     if (existing != null) {
       existing.quantity = money(existing.quantity + qty);
@@ -525,8 +567,11 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
     notifyListeners();
   }
 
-  double get cartTotal => money(cart.fold<double>(0, (a, l) => a + l.lineTotal));
-  double get cartProfit => money(cart.fold<double>(0, (a, l) => a + l.lineTotal - l.unitCost * l.quantity));
+  double get cartTotal =>
+      money(cart.fold<double>(0, (a, l) => a + l.lineTotal));
+  double get cartProfit => money(
+    cart.fold<double>(0, (a, l) => a + l.lineTotal - l.unitCost * l.quantity),
+  );
 
   /// عدد بنود السلة.
   int get cartCount => cart.length;
@@ -540,18 +585,17 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
     double? paid,
     String paymentMethod = '',
     String note = '',
-  }) =>
-      data.previewSale(
-        cart,
-        discount: discount,
-        customerId: customerId,
-        customerName: customerName,
-        customerPhone: customerPhone,
-        paid: paid,
-        cashier: user?.username ?? '',
-        paymentMethod: paymentMethod,
-        note: note,
-      );
+  }) => data.previewSale(
+    cart,
+    discount: discount,
+    customerId: customerId,
+    customerName: customerName,
+    customerPhone: customerPhone,
+    paid: paid,
+    cashier: user?.username ?? '',
+    paymentMethod: paymentMethod,
+    note: note,
+  );
 
   Sale checkout({
     double discount = 0,
@@ -562,7 +606,10 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
     String paymentMethod = '',
     String note = '',
   }) {
-    if (isEditingSale) throw PosException('فيه فاتورة مفتوحة للتعديل، احفظ التعديل أو ألغه الأول');
+    if (isEditingSale)
+      throw PosException(
+        'فيه فاتورة مفتوحة للتعديل، احفظ التعديل أو ألغه الأول',
+      );
     final sale = mutate(
       (d) => d.completeSale(
         List.of(cart),
@@ -598,8 +645,10 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
     required String password,
     required String role,
   }) {
-    if (existing == null && password.isEmpty) throw PosException('ادخل كلمة المرور');
-    if (password.isNotEmpty && password.length < 4) throw PosException('كلمة المرور 4 حروف على الأقل');
+    if (existing == null && password.isEmpty)
+      throw PosException('ادخل كلمة المرور');
+    if (password.isNotEmpty && password.length < 4)
+      throw PosException('كلمة المرور 4 حروف على الأقل');
     var salt = existing?.salt ?? '';
     var hash = existing?.hash ?? '';
     if (password.isNotEmpty) {
@@ -690,7 +739,8 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
     final s = sync;
     if (s != null && s.enabled) {
       // المزامنة شغالة: المدير بس. بنمسح السيرفر وبعدها النسخة بتترفع كأنها بيانات جديدة، وباقي الأجهزة تسحبها.
-      if (user?.isManager != true) throw PosException('المدير بس يقدر يسترجع نسخة والمزامنة شغالة');
+      if (user?.isManager != true)
+        throw PosException('المدير بس يقدر يسترجع نسخة والمزامنة شغالة');
       await s.wipeServer();
       data = PosData.empty();
       s.afterLocalWipe(); // اللقطة بتبقى فاضية، فالنسخة المسترجعة بتتحسب كلها تغييرات جديدة
@@ -710,7 +760,8 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
     final s = sync;
     if (s != null && s.enabled) {
       // المزامنة شغالة: المدير بس يمسح من السيرفر والجهاز ده، وباقي الأجهزة تسحب من السيرفر
-      if (user?.isManager != true) throw PosException('المدير بس يقدر يمسح كل البيانات');
+      if (user?.isManager != true)
+        throw PosException('المدير بس يقدر يمسح كل البيانات');
       await s.wipeServer();
       final old = data.settings;
       data = PosData.empty();

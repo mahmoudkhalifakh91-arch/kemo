@@ -15,9 +15,14 @@ import 'core/sync_diff.dart';
 const _legacyStateKey = 'khalifa_sync_v1';
 const _statePrefix = 'khalifa_sync_v2_';
 const _root = 'projects/$firebaseProjectId/databases/(default)/documents';
-const _pollEvery = Duration(seconds: 3);
-const _idlePollEvery = Duration(seconds: 15);
-const _activeWindow = Duration(minutes: 2);
+// تقليل قراءات Firestore: الرفع فوري تقريباً، لكن السحب الدوري أهدى.
+// كل سحب فاضي بيتحسب قراءة على الأقل، فالسحب كل 3 ثواني كان بياكل الحصة.
+const _pollEvery = Duration(seconds: 10);
+const _idlePollEvery = Duration(seconds: 60);
+const _activeWindow = Duration(minutes: 1);
+const _syncTick = Duration(seconds: 5);
+const _pushDelay = Duration(milliseconds: 1500);
+const _invoiceBlockSize = 25;
 const _backupKey = 'khalifa_pre_sync_backup_v1';
 const _maxWrites = 150; // أقصى عدد كتابات في الطلب الواحد (غير علامة العملية)
 const _maxBytes = 1500000; // وأقصى حجم تقريبي للطلب
@@ -76,6 +81,238 @@ List<String> mergeDoneSyncIds(
   return out.length > 1000 ? out.sublist(out.length - 1000) : out;
 }
 
+Map<String, dynamic> _deepCopyMap(Map raw) =>
+    (jsonDecode(jsonEncode(raw)) as Map).cast<String, dynamic>();
+
+String _syncWritePath(Map<String, dynamic> write) {
+  final update = write['update'];
+  if (update is! Map) return '';
+  final name = '${update['name'] ?? ''}';
+  final marker = '/shops/';
+  final index = name.indexOf(marker);
+  if (index < 0) return name;
+  final parts = name.substring(index + marker.length).split('/');
+  return parts.length < 3 ? name : parts.sublist(1).join('/');
+}
+
+bool _isSoftDeleteWrite(Map<String, dynamic> write) {
+  final mask = write['updateMask'];
+  if (mask is! Map) return false;
+  final paths = (mask['fieldPaths'] as List? ?? const [])
+      .map((e) => '$e')
+      .toList();
+  return paths.length == 1 && paths.first == 'deleted';
+}
+
+bool _isFullWrite(Map<String, dynamic> write) => write['updateMask'] == null;
+
+double _stockIncrementOf(Map<String, dynamic> write) {
+  for (final raw in (write['updateTransforms'] as List? ?? const [])) {
+    if (raw is! Map || raw['fieldPath'] != 'stock') continue;
+    final increment = raw['increment'];
+    if (increment is Map) {
+      return double.tryParse(
+            '${increment['doubleValue'] ?? increment['integerValue'] ?? 0}',
+          ) ??
+          0;
+    }
+  }
+  return 0;
+}
+
+void _setStockIncrement(Map<String, dynamic> write, double delta) {
+  final transforms = <Map<String, dynamic>>[
+    for (final raw in (write['updateTransforms'] as List? ?? const []))
+      if (raw is Map && raw['fieldPath'] != 'stock') _deepCopyMap(raw),
+  ];
+  if (!transforms.any((e) => e['fieldPath'] == 'updatedAt')) {
+    transforms.insert(0, {
+      'fieldPath': 'updatedAt',
+      'setToServerValue': 'REQUEST_TIME',
+    });
+  }
+  if (delta != 0) {
+    transforms.add({
+      'fieldPath': 'stock',
+      'increment': {'doubleValue': delta},
+    });
+  }
+  write['updateTransforms'] = transforms;
+}
+
+Map<String, dynamic>? _mergeSyncWrites(
+  Map<String, dynamic> first,
+  Map<String, dynamic> second,
+) {
+  final a = _deepCopyMap(first);
+  final b = _deepCopyMap(second);
+  final aUpdate = (a['update'] as Map).cast<String, dynamic>();
+  final bUpdate = (b['update'] as Map).cast<String, dynamic>();
+  final aFields = ((aUpdate['fields'] as Map?) ?? const {})
+      .cast<String, dynamic>();
+  final bFields = ((bUpdate['fields'] as Map?) ?? const {})
+      .cast<String, dynamic>();
+  final stockDelta = _stockIncrementOf(a) + _stockIncrementOf(b);
+
+  // اتعمل واتحذف قبل ما يترفع أصلاً: لو الإنشاء مشروط إنه جديد،
+  // مفيش داعي نكتب المستند على السيرفر من الأساس.
+  if (_isFullWrite(a) && _isSoftDeleteWrite(b)) {
+    final precondition = a['currentDocument'];
+    if (precondition is Map && precondition['exists'] == false) return null;
+    aFields.addAll(bFields);
+    aUpdate['fields'] = aFields;
+    _setStockIncrement(a, stockDelta);
+    return a;
+  }
+
+  // آخر كتابة كاملة تكسب، مع الحفاظ على شرط الإنشاء لو موجود.
+  if (_isFullWrite(b)) {
+    if (b['currentDocument'] == null && a['currentDocument'] != null) {
+      b['currentDocument'] = a['currentDocument'];
+    }
+    _setStockIncrement(b, _stockIncrementOf(b));
+    return b;
+  }
+
+  // إنشاء كامل وبعده تعديل جزئي: ندمج التعديل في الإنشاء نفسه.
+  if (_isFullWrite(a)) {
+    aFields.addAll(bFields);
+    if (stockDelta != 0 && aFields['stock'] is Map) {
+      final stock = aFields['stock'] as Map;
+      final current =
+          double.tryParse(
+            '${stock['doubleValue'] ?? stock['integerValue'] ?? 0}',
+          ) ??
+          0;
+      aFields['stock'] = {'doubleValue': current + stockDelta};
+      _setStockIncrement(a, 0);
+    } else {
+      _setStockIncrement(a, stockDelta);
+    }
+    aUpdate['fields'] = aFields;
+    return a;
+  }
+
+  // حذف ناعم بعد تعديل: الحذف يكسب، لكن حركة المخزون تفضل محفوظة.
+  if (_isSoftDeleteWrite(b)) {
+    _setStockIncrement(b, stockDelta);
+    return b;
+  }
+
+  // تعديلان جزئيان لنفس المستند: آخر قيمة لكل حقل، والمخزون يتجمع.
+  final fields = {...aFields, ...bFields};
+  final mask = <String>{
+    for (final raw in [a, b])
+      ...(((raw['updateMask'] as Map?)?['fieldPaths'] as List?) ?? const [])
+          .map((e) => '$e'),
+  }.toList();
+  aUpdate['fields'] = fields;
+  a['updateMask'] = {'fieldPaths': mask};
+  _setStockIncrement(a, stockDelta);
+  if (fields.isEmpty && stockDelta == 0) return null;
+  return a;
+}
+
+List<Object?> syncBatchDoneIds(Map<String, dynamic> batch) => [
+  batch['id'],
+  ...((batch['mergedIds'] as List?) ?? const []),
+];
+
+/// دمج عمليات متتالية في الطابور قبل الرفع لتقليل الكتابات.
+///
+/// كل عملية لوحدها فيها علامة ops، وتعديل نفس المنتج/الفاتورة أكتر من مرة
+/// بيكتب نفس المستند أكتر من مرة. الدمج بيخلي علامة واحدة وآخر حالة لكل
+/// مستند، وبيجمع حركات المخزون بدل ما يضيعها.
+List<Map<String, dynamic>> compactSyncBatches(
+  List<Map<String, dynamic>> batches, {
+  required String Function() newOpId,
+  required Map<String, dynamic> Function(
+    String opId,
+    String uid,
+    List<String> paths,
+  )
+  markerWrite,
+}) {
+  final out = <Map<String, dynamic>>[];
+  var i = 0;
+  while (i < batches.length) {
+    final first = batches[i];
+    final group = <Map<String, dynamic>>[first];
+    var writeCount = ((first['writes'] as List?) ?? const []).length;
+    i++;
+    while (i < batches.length) {
+      final next = batches[i];
+      if (next['uid'] != first['uid'] ||
+          next['shop'] != first['shop'] ||
+          next['role'] != first['role']) {
+        break;
+      }
+      final nextWrites = ((next['writes'] as List?) ?? const []).length;
+      if (writeCount + nextWrites > _maxWrites + group.length) break;
+      group.add(next);
+      writeCount += nextWrites;
+      i++;
+    }
+    if (group.length == 1) {
+      out.add(first);
+      continue;
+    }
+
+    final byPath = <String, Map<String, dynamic>>{};
+    final order = <String>[];
+    final stock = <String, double>{};
+    for (final batch in group) {
+      final batchStock = batch['stock'];
+      if (batchStock is Map) {
+        batchStock.forEach((k, v) {
+          if (v is num) stock['$k'] = (stock['$k'] ?? 0) + v.toDouble();
+        });
+      }
+      for (final raw in (batch['writes'] as List? ?? const [])) {
+        if (raw is! Map) continue;
+        final write = _deepCopyMap(raw);
+        final path = _syncWritePath(write);
+        if (path.isEmpty || path.startsWith('ops/')) continue;
+        final existing = byPath[path];
+        if (existing == null) {
+          byPath[path] = write;
+          order.add(path);
+        } else {
+          final merged = _mergeSyncWrites(existing, write);
+          if (merged == null) {
+            byPath.remove(path);
+            order.remove(path);
+          } else {
+            byPath[path] = merged;
+          }
+        }
+      }
+    }
+    final writes = [for (final path in order) byPath[path]!];
+    final paths = [for (final path in order) path];
+    if (writes.isEmpty) continue;
+    if (writes.length > _maxWrites || jsonEncode(writes).length > _maxBytes) {
+      out.addAll(group);
+      continue;
+    }
+    final opId = newOpId();
+    final uid = '${first['uid'] ?? ''}';
+    writes.add(markerWrite(opId, uid, paths));
+    out.add({
+      'id': opId,
+      'mergedIds': [for (final batch in group) ...syncBatchDoneIds(batch)],
+      'uid': first['uid'],
+      'shop': first['shop'],
+      'role': first['role'],
+      'createdAt': first['createdAt'],
+      'writes': writes,
+      'paths': paths,
+      'stock': stock,
+    });
+  }
+  return out;
+}
+
 class SyncEngine extends ChangeNotifier {
   SyncEngine(this._prefs, this._auth, this._host) : _inst = _newInstanceId() {
     final uid = _auth.currentUid;
@@ -114,6 +351,10 @@ class SyncEngine extends ChangeNotifier {
   bool _conflict = false;
   bool _waiting = false;
   bool _forcePull = false;
+  bool _foreground = true;
+  int? _invoiceBlockNext;
+  int? _invoiceBlockEnd;
+  bool _reservingInvoiceBlock = false;
   int _generation = 0;
   DateTime? _lastActivity;
   DateTime? _lastPullAt;
@@ -193,6 +434,8 @@ class SyncEngine extends ChangeNotifier {
     _doneOutboxIds = [];
     _doneRejectedIds = [];
     _seen = [];
+    _invoiceBlockNext = null;
+    _invoiceBlockEnd = null;
     _role = null;
     _conflict = false;
     _waiting = false;
@@ -235,6 +478,8 @@ class SyncEngine extends ChangeNotifier {
         _doneRejectedIds,
       );
       _seen = _strings(m['seen']);
+      _invoiceBlockNext = (m['invoiceBlockNext'] as num?)?.toInt();
+      _invoiceBlockEnd = (m['invoiceBlockEnd'] as num?)?.toInt();
       _role = m['role'] as String?;
     } catch (_) {
       _ready = false;
@@ -303,6 +548,8 @@ class SyncEngine extends ChangeNotifier {
           'doneOutbox': _doneOutboxIds,
           'doneRejected': _doneRejectedIds,
           'seen': _seen,
+          'invoiceBlockNext': _invoiceBlockNext,
+          'invoiceBlockEnd': _invoiceBlockEnd,
         }),
       ),
     );
@@ -329,9 +576,10 @@ class SyncEngine extends ChangeNotifier {
     if (uid != null && shop != null && (_uid != uid || _shop != shop)) {
       _loadStateFor(uid, shop);
     }
+    _bindInvoiceAllocator();
     if (enabled) _snapshot();
     _timer?.cancel();
-    _timer = Timer.periodic(_pollEvery, (_) => unawaited(syncNow()));
+    _timer = Timer.periodic(_syncTick, (_) => unawaited(syncNow()));
     unawaited(syncNow(forcePull: true));
   }
 
@@ -346,6 +594,7 @@ class SyncEngine extends ChangeNotifier {
 
   /// بنناديها بعد كل عملية على البيانات: بتطلّع التغييرات وتحطها في الطابور.
   void capture({bool forceSettings = false}) {
+    _bindInvoiceAllocator();
     if (!_started || !enabled) return;
     if (!_shadowReady) {
       _snapshot();
@@ -376,11 +625,112 @@ class SyncEngine extends ChangeNotifier {
   }
 
   void _schedulePush() {
-    _debounce?.cancel();
-    _debounce = Timer(
-      const Duration(milliseconds: 150),
-      () => unawaited(syncNow()),
-    );
+    // مهلة قصيرة من أول عملية علشان العمليات المتتالية تتجمع في طلبات أقل،
+    // من غير ما كل عملية جديدة تأجل الرفع على طول.
+    if (_debounce?.isActive == true) return;
+    _debounce = Timer(_pushDelay, () => unawaited(syncNow()));
+  }
+
+  void setForeground(bool value) {
+    _foreground = value;
+    if (value && _started) unawaited(syncNow(forcePull: true));
+  }
+
+  void _bindInvoiceAllocator() {
+    _host.data.invoiceNumberAllocator = _takeReservedInvoiceNumber;
+  }
+
+  int? _takeReservedInvoiceNumber() {
+    final next = _invoiceBlockNext;
+    final end = _invoiceBlockEnd;
+    if (next == null || end == null || next > end) {
+      unawaited(ensureInvoiceBlock());
+      return null;
+    }
+    _invoiceBlockNext = next + 1;
+    if (end - next < 5) unawaited(ensureInvoiceBlock());
+    _persist();
+    return next;
+  }
+
+  /// حجز بلوك أرقام فواتير قصيرة من عدّاد السيرفر.
+  ///
+  /// قراءة وكتابة واحدة كل 25 فاتورة بدل قراءة وكتابة لكل فاتورة، وكل
+  /// جهاز/متصفح بياخد نطاق مختلف فمفيش تكرار حتى لو اشتغلوا في نفس الوقت.
+  Future<void> ensureInvoiceBlock() async {
+    if (!_started || !enabled || _reservingInvoiceBlock) return;
+    final next = _invoiceBlockNext;
+    final end = _invoiceBlockEnd;
+    if (next != null && end != null && end - next >= 5) return;
+    _reservingInvoiceBlock = true;
+    try {
+      for (var attempt = 0; attempt < 5; attempt++) {
+        final seed = _host.data.invoiceCounterSeed;
+        int start;
+        String? updateTime;
+        var exists = true;
+        try {
+          final response = await _auth.fsRequest(
+            'GET',
+            '/shops/$_shop/counters/invoice',
+          );
+          final doc = (response as Map).cast<String, dynamic>();
+          updateTime = doc['updateTime'] as String?;
+          final fields = decodeFields((doc['fields'] as Map?) ?? const {});
+          final serverNext = (fields['next'] as num?)?.toInt() ?? seed;
+          start = serverNext > seed ? serverNext : seed;
+        } on FsException catch (e) {
+          if (e.status != 404) rethrow;
+          exists = false;
+          start = seed;
+        }
+        // لو لسه عندنا باقي بلوك، الحجز الجديد يكمل بعده من غير فجوة.
+        if (end != null && end + 1 > start) start = end + 1;
+        final newEnd = start + _invoiceBlockSize - 1;
+        try {
+          await _auth.fsRequest('POST', ':commit', {
+            'writes': [
+              {
+                'update': {
+                  'name': '$_root/shops/$_shop/counters/invoice',
+                  'fields': {
+                    'next': {'integerValue': '${newEnd + 1}'},
+                  },
+                },
+                'updateMask': {
+                  'fieldPaths': ['next'],
+                },
+                'updateTransforms': [
+                  {
+                    'fieldPath': 'updatedAt',
+                    'setToServerValue': 'REQUEST_TIME',
+                  },
+                ],
+                'currentDocument': exists
+                    ? {'updateTime': updateTime}
+                    : {'exists': false},
+              },
+            ],
+          });
+        } on FsException catch (e) {
+          if (e.code == 'FAILED_PRECONDITION' || e.code == 'ALREADY_EXISTS') {
+            continue;
+          }
+          rethrow;
+        }
+        if (next == null || end == null || next > end) {
+          _invoiceBlockNext = start;
+        }
+        _invoiceBlockEnd = newEnd;
+        _persist();
+        return;
+      }
+    } catch (_) {
+      // لو الحجز فشل (نت/قواعد قديمة) البيع يكمل برقم محلي مؤقتاً،
+      // وهنحاول الحجز تاني مع المزامنة الجاية.
+    } finally {
+      _reservingInvoiceBlock = false;
+    }
   }
 
   Future<bool> _prepareIdentity() async {
@@ -394,6 +744,7 @@ class SyncEngine extends ChangeNotifier {
     final identityKey = '$uid|$shop|$role';
     if (_preparedIdentityKey == identityKey && _uid == uid && _shop == shop) {
       if (enabled && !_shadowReady) _snapshot();
+      if (enabled) unawaited(ensureInvoiceBlock());
       return true;
     }
     if (_ready &&
@@ -412,11 +763,13 @@ class SyncEngine extends ChangeNotifier {
     if (enabled && !_shadowReady) _snapshot();
     _persist();
     _preparedIdentityKey = identityKey;
+    if (enabled) unawaited(ensureInvoiceBlock());
     return true;
   }
 
   bool _shouldPull() {
-    if (_forcePull || _outbox.any(_canPush) || _lastPullAt == null) return true;
+    if (!_foreground) return false;
+    if (_forcePull || _lastPullAt == null) return true;
     final now = DateTime.now();
     final sincePull = now.difference(_lastPullAt!);
     final active =
@@ -426,8 +779,9 @@ class SyncEngine extends ChangeNotifier {
 
   /// دورة مزامنة: رفع الطابور ثم سحب التغييرات الجديدة.
   ///
-  /// الرفع بيحصل بعد العملية على طول. السحب كل 3 ثواني وانت شغال، وكل
-  /// 15 ثانية في الخمول علشان ما نخلصش حصة Firestore المجانية بسرعة.
+  /// الرفع بعد حوالي ثانية ونص من أول عملية علشان العمليات المتتالية تتجمع.
+  /// السحب كل 10 ثواني وانت شغال، وكل دقيقة في الخمول، ومفيش سحب دوري
+  /// والتطبيق في الخلفية؛ الرجوع له أو «مزامنة الآن» بيسحب فوراً.
   Future<void> syncNow({bool forcePull = false}) async {
     if (!_started) return;
     if (forcePull) _forcePull = true;
@@ -698,13 +1052,23 @@ class SyncEngine extends ChangeNotifier {
   }
 
   Future<int> _push(int generation) async {
+    final compacted = compactSyncBatches(
+      _outbox,
+      newOpId: _newOpId,
+      markerWrite: (opId, uid, paths) => _markerWrite(opId, uid, paths),
+    );
+    if (compacted.length != _outbox.length) {
+      _outbox = compacted;
+      _persist();
+      notifyListeners();
+    }
     var pushed = 0;
     for (final batch in List.of(_outbox)) {
       if (generation != _generation || !_started) break;
       if (!_canPush(batch)) continue;
       try {
         await _commit(batch);
-        _rememberDone(_doneOutboxIds, [batch['id']]);
+        _rememberDone(_doneOutboxIds, syncBatchDoneIds(batch));
         _outbox.removeWhere((b) => b['id'] == batch['id']);
         pushed++;
         _lastActivity = DateTime.now();
@@ -728,7 +1092,7 @@ class SyncEngine extends ChangeNotifier {
           'batch': batch,
           'rejectedAt': DateTime.now().toIso8601String(),
         });
-        _rememberDone(_doneOutboxIds, [batch['id']]);
+        _rememberDone(_doneOutboxIds, syncBatchDoneIds(batch));
         _outbox.removeWhere((b) => b['id'] == batch['id']);
         _persist();
         notifyListeners();
@@ -859,7 +1223,7 @@ class SyncEngine extends ChangeNotifier {
     final cursor = DateTime.tryParse(_cursor);
     var after = cursor == null
         ? DateTime.utc(1970)
-        : cursor.subtract(const Duration(seconds: 3));
+        : cursor.subtract(const Duration(seconds: 1));
     var newest = cursor;
     final fetch = <String>{};
     final newSeen = <String>[];
@@ -895,7 +1259,7 @@ class SyncEngine extends ChangeNotifier {
         // ما نقدّمش المؤشر ولا نعلّم العمليات كمقروءة، علشان المستند اللي
         // فشل تطبيقه يتحاول تاني بدل ما يضيع لحد سحب كامل.
         lastError = 'فيه بيانات من السيرفر لسه ما اتطبقتش على الجهاز، وهنحاول تاني تلقائياً';
-        _lastActivity = null; // إعادة المحاولة بعد فترة الخمول، مش كل 3 ثواني
+        _lastActivity = null; // إعادة المحاولة بعد فترة الخمول، مش كل شوية
         _persist();
         return;
       }
@@ -1024,6 +1388,7 @@ class SyncEngine extends ChangeNotifier {
   }
 
   void _afterApply() {
+    _host.data.normalizeInvoiceNumbers();
     _sortAll();
     _snapshot();
     _host.remoteApplied();
