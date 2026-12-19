@@ -842,10 +842,39 @@ class LogScreen extends StatefulWidget {
 
 class _LogScreenState extends State<LogScreen> {
   String _q = '';
+  Map<String, String> _usernamesByUid = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUsernames();
+  }
+
+  /// اسم صاحب العملية بيتجاب من UID المنفّذ، مش من المستخدم اللي فاتح السجل.
+  /// ده بيصلّح عرض السجلات القديمة اللي الاسم المحفوظ فيها كان غلط.
+  Future<void> _loadUsernames() async {
+    final auth = widget.store.auth;
+    if (auth == null) return;
+    try {
+      final users = await auth.listUsers();
+      if (!mounted) return;
+      setState(() {
+        _usernamesByUid = {
+          for (final u in users)
+            if ('${u['id']}'.isNotEmpty && '${u['username']}'.isNotEmpty)
+              '${u['id']}': '${u['username']}',
+        };
+      });
+    } catch (_) {
+      // لو القائمة ما اتحملتش، هنعرض الاسم المحفوظ في السجل نفسه.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final logs = widget.store.data.logs.where((l) => _q.isEmpty || '${l.user} ${l.action} ${l.details}'.contains(_q)).toList();
+    final logs = widget.store.data.logs
+        .where((l) => _q.isEmpty || '${l.displayUser(_usernamesByUid)} ${l.action} ${l.details}'.contains(_q))
+        .toList();
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -859,7 +888,10 @@ class _LogScreenState extends State<LogScreen> {
           Card(
             child: ListTile(
               dense: true,
-              title: Text('${l.action}${l.user.isEmpty ? '' : ' • ${l.user}'}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              title: Text(
+                '${l.action}${l.displayUser(_usernamesByUid).isEmpty ? '' : ' • ${l.displayUser(_usernamesByUid)}'}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
               subtitle: Text('${arDateTime(l.date)}${l.details.isEmpty ? '' : '\n${l.details}'}'),
               isThreeLine: l.details.isNotEmpty,
             ),

@@ -938,18 +938,31 @@ class Shift {
 class LogEntry {
   final int id;
   final DateTime date;
-  final String user, action, details;
+
+  /// اسم منفّذ العملية وقت ما اتعملت، و[uid] بتاع حسابه.
+  ///
+  /// الـ uid هو المرجع الثابت: لو الاسم المحفوظ في سجل قديم كان غلط أو اتغيّر،
+  /// شاشة السجل تقدر تجيب اسم صاحب الـ uid الحقيقي من قائمة مستخدمين المحل.
+  final String user, userUid, actorRole, action, details;
   const LogEntry({
     required this.id,
     required this.date,
     required this.user,
+    this.userUid = '',
+    this.actorRole = '',
     required this.action,
     this.details = '',
   });
+
+  String displayUser(Map<String, String> usernamesByUid) =>
+      usernamesByUid[userUid] ?? user;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'date': date.toIso8601String(),
         'user': user,
+        if (userUid.isNotEmpty) 'userUid': userUid,
+        if (actorRole.isNotEmpty) 'actorRole': actorRole,
         'action': action,
         'details': details,
       };
@@ -957,6 +970,8 @@ class LogEntry {
         id: _i(j['id']),
         date: DateTime.parse(j['date'] as String),
         user: j['user'] as String? ?? '',
+        userUid: j['userUid'] as String? ?? j['cashierUid'] as String? ?? '',
+        actorRole: j['actorRole'] as String? ?? '',
         action: j['action'] as String? ?? '',
         details: j['details'] as String? ?? '',
       );

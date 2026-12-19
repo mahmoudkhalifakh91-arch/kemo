@@ -37,6 +37,11 @@ class PosData {
   /// اسم المستخدم الحالي (بيتحدد من store) علشان سجل النشاط.
   String actor = '';
 
+  /// UID حساب منفّذ العملية وصلاحيته وقت التنفيذ، علشان سجل النشاط ما يعتمدش
+  /// على اسم المستخدم اللي فاتح الشاشة بعد كده.
+  String actorUid = '';
+  String actorRole = '';
+
   /// المستخدم الحالي مدير؟ (الـ store بيظبطها قبل كل عملية). الافتراضي true للاستخدام المباشر والاختبارات.
   bool actorIsManager = true;
 
@@ -225,7 +230,18 @@ class PosData {
 
   /// تسجيل نشاط (آخر 500 عملية بس).
   void addLog(String action, [String details = '']) {
-    logs.insert(0, LogEntry(id: newId(), date: DateTime.now(), user: actor, action: action, details: details));
+    logs.insert(
+      0,
+      LogEntry(
+        id: newId(),
+        date: DateTime.now(),
+        user: actor,
+        userUid: actorUid,
+        actorRole: actorRole,
+        action: action,
+        details: details,
+      ),
+    );
     if (logs.length > 500) logs.removeRange(500, logs.length);
   }
 

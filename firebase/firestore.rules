@@ -146,9 +146,16 @@ service cloud.firestore {
       }
 
       // سجل النشاط: الكل يكتب، المدير بس يقرا.
+      // الموظف لازم ينسب العملية لنفسه بالاسم والـ UID، فما يقدرش يكتب اسم
+      // مستخدم تاني أو اسم اللي فاتح الشاشة. المدير يقدر يرفع سجلات قديمة أو
+      // مسترجعة من نسخة احتياطية بهوية منفّذها الأصلي.
       match /logs/{id} {
         allow read: if managerOf(shopId);
-        allow create: if inShop(shopId) && request.resource.data.cashierUid == request.auth.uid;
+        allow create: if managerOf(shopId)
+                      || (inShop(shopId)
+                          && request.resource.data.cashierUid == request.auth.uid
+                          && request.resource.data.get('userUid', request.auth.uid) == request.auth.uid
+                          && request.resource.data.user == me().username);
         allow update: if false;
         allow delete: if managerOf(shopId);
       }

@@ -200,9 +200,17 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
     unawaited(alerts.check(data));
   }
 
-  T mutate<T>(T Function(PosData d) action) {
+  /// تثبيت هوية منفّذ العملية قبل أي تغيير، علشان سجل النشاط ينسبها لصاحبها
+  /// الحقيقي حتى لو مدير تاني فتح السجل بعدها أو العملية اتزامنت من جهاز تاني.
+  void _stampActor() {
     data.actor = user?.username ?? '';
+    data.actorUid = auth?.currentUid ?? (user == null ? '' : 'local:${user!.id}');
+    data.actorRole = user?.role ?? '';
     data.actorIsManager = user?.isManager ?? false;
+  }
+
+  T mutate<T>(T Function(PosData d) action) {
+    _stampActor();
     final result = action(data);
     _trimCart();
     sync?.capture();
@@ -272,8 +280,7 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
   /// حفظ التعديل أو إلغائه، فالتعديل ما يضيّعش شغل الكاشير الحالي.
   void beginEditSale(Sale sale) {
     if (_editingSaleNumber == sale.number) return;
-    data.actor = user?.username ?? '';
-    data.actorIsManager = user?.isManager ?? false;
+    _stampActor();
     data.assertCanEditSale(sale.number);
     final current = data.sales.firstWhere((s) => s.number == sale.number);
     if (!isEditingSale) {
@@ -348,8 +355,7 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
   }) {
     final number = _editingSaleNumber;
     if (number == null) throw PosException('مفيش فاتورة مفتوحة للتعديل');
-    data.actor = user?.username ?? '';
-    data.actorIsManager = user?.isManager ?? false;
+    _stampActor();
     return data.previewReplaceSale(
       number,
       cart,

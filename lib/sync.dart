@@ -399,9 +399,14 @@ class SyncEngine extends ChangeNotifier {
     final name = '$_root/shops/$_shop/${c.collection.name}/${c.id}';
     switch (c.kind) {
       case ChangeKind.create:
+        final isLog = c.collection.name == 'logs';
+        final logActorUid = isLog && '${c.json!['userUid'] ?? ''}'.isNotEmpty
+            ? '${c.json!['userUid']}'
+            : uid;
         final j = <String, dynamic>{
           ...c.json!,
-          if (c.collection.attributed) 'cashierUid': uid,
+          if (isLog) 'userUid': logActorUid,
+          if (c.collection.attributed) 'cashierUid': isLog ? logActorUid : uid,
           'deleted': false,
         };
         // السجلات اللي ما ينفعش تتكتب فوق بعضها بتتشرط إنها جديدة.
@@ -827,6 +832,11 @@ class SyncEngine extends ChangeNotifier {
     final deleted = fields['deleted'] == true;
     fields.remove('deleted');
     fields.remove('updatedAt');
+    // السجلات القديمة مفيهاش userUid، لكن cashierUid كان بيتحفظ على السيرفر
+    // وهو UID منفّذ العملية الحقيقي، فنرجّعه للسجل بدل ما نرميه.
+    if (parts[0] == 'logs' && '${fields['userUid'] ?? ''}'.isEmpty) {
+      fields['userUid'] = fields['cashierUid'];
+    }
     fields.remove('cashierUid');
     final pending = _pendingSet.contains(rel);
     try {
@@ -1022,6 +1032,9 @@ class SyncEngine extends ChangeNotifier {
         if (fields['deleted'] == true) continue;
         fields.remove('deleted');
         fields.remove('updatedAt');
+        if (collection == 'logs' && '${fields['userUid'] ?? ''}'.isEmpty) {
+          fields['userUid'] = fields['cashierUid'];
+        }
         fields.remove('cashierUid');
         out.add(fields);
       }
