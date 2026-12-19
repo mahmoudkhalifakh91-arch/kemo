@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/format.dart';
@@ -48,7 +50,9 @@ class SyncCard extends StatelessWidget {
                   ),
                   if (sync.enabled)
                     OutlinedButton.icon(
-                      onPressed: sync.busy ? null : () => _resync(context, sync),
+                      onPressed: sync.busy
+                          ? null
+                          : () => _resync(context, sync),
                       icon: const Icon(Icons.cloud_download),
                       label: const Text('سحب كل البيانات من السيرفر'),
                     ),
@@ -84,7 +88,11 @@ class SyncCard extends StatelessWidget {
     } else if (sync.enabled) {
       icon = sync.lastError == null ? Icons.cloud_done : Icons.cloud_off;
       color = sync.lastError == null ? Colors.green : Colors.orange;
-      title = sync.busy ? 'بيزامن...' : (sync.lastError == null ? 'المزامنة شغالة تلقائياً' : 'المزامنة متوقفة مؤقتاً');
+      title = sync.busy
+          ? 'بيزامن...'
+          : (sync.lastError == null
+                ? 'المزامنة شغالة تلقائياً'
+                : 'المزامنة متوقفة مؤقتاً');
     } else if (sync.waiting) {
       icon = Icons.hourglass_top;
       color = Colors.orange;
@@ -107,20 +115,30 @@ class SyncCard extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         if (sync.enabled) ...[
-          const Text('نفس الحساب يفتح على أي عدد أجهزة ومتصفحات وتبويبات، من غير حروف أجهزة.'),
+          const Text(
+            'نفس الحساب يفتح على أي عدد أجهزة ومتصفحات وتبويبات، من غير حروف أجهزة.',
+          ),
           if (sync.shopId != null) SelectableText('كود المحل: ${sync.shopId}'),
           Text('آخر مزامنة ناجحة: ${ok == null ? 'لسه' : arDateTime(ok)}'),
           Text('عمليات مستنية الرفع: ${sync.pending}'),
-          if (sync.heldCount > 0) Text('عمليات معلقة لحساب أو صلاحية تانية: ${sync.heldCount}'),
+          if (sync.heldCount > 0)
+            Text('عمليات معلقة لحساب أو صلاحية تانية: ${sync.heldCount}'),
         ],
         if (sync.waiting)
-          const Text('السيرفر لسه فاضي. أول ما المدير يفتح التطبيق على جهازه، المزامنة هتبدأ هنا لوحدها.'),
+          const Text(
+            'السيرفر لسه فاضي. أول ما المدير يفتح التطبيق على جهازه، المزامنة هتبدأ هنا لوحدها.',
+          ),
         if (sync.conflict)
-          const Text('الجهاز ده فيه فواتير ومش موجودة على السيرفر، والسيرفر فيه بيانات تانية. اضغط "حل التعارض".'),
+          const Text(
+            'الجهاز ده فيه فواتير ومش موجودة على السيرفر، والسيرفر فيه بيانات تانية. اضغط "حل التعارض".',
+          ),
         if (sync.lastError != null)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Text(sync.lastError!, style: const TextStyle(color: Colors.orange, height: 1.6)),
+            child: Text(
+              sync.lastError!,
+              style: const TextStyle(color: Colors.orange, height: 1.6),
+            ),
           ),
         if (sync.rejectedCount > 0)
           Padding(
@@ -149,7 +167,8 @@ class SyncCard extends StatelessWidget {
     } on PosException catch (e) {
       if (context.mounted) toast(context, e.message, error: true);
     } catch (_) {
-      if (context.mounted) toast(context, 'تعذّر السحب. راجع النت وحاول تاني', error: true);
+      if (context.mounted)
+        toast(context, 'تعذّر السحب. راجع النت وحاول تاني', error: true);
     }
   }
 }
@@ -170,8 +189,14 @@ Future<void> showConflictDialog(BuildContext context, PosStore store) async {
         style: TextStyle(height: 1.7),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لاحقاً')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('كمّل واسحب من السيرفر')),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('لاحقاً'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('كمّل واسحب من السيرفر'),
+        ),
       ],
     ),
   );
@@ -182,7 +207,8 @@ Future<void> showConflictDialog(BuildContext context, PosStore store) async {
   } on PosException catch (e) {
     if (context.mounted) toast(context, e.message, error: true);
   } catch (_) {
-    if (context.mounted) toast(context, 'تعذّرت المزامنة. راجع النت وحاول تاني', error: true);
+    if (context.mounted)
+      toast(context, 'تعذّرت المزامنة. راجع النت وحاول تاني', error: true);
   }
 }
 
@@ -213,8 +239,18 @@ Future<void> runSyncDiagnosis(BuildContext context, SyncEngine sync) async {
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('نتيجة الفحص'),
-      content: SingleChildScrollView(child: SelectableText(lines.join('\n'), style: const TextStyle(height: 1.8))),
-      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))],
+      content: SingleChildScrollView(
+        child: SelectableText(
+          lines.join('\n'),
+          style: const TextStyle(height: 1.8),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('تمام'),
+        ),
+      ],
     ),
   );
 }
@@ -223,46 +259,64 @@ Future<void> runSyncDiagnosis(BuildContext context, SyncEngine sync) async {
 Future<void> showSyncStatusDialog(BuildContext context, PosStore store) async {
   final sync = store.sync;
   if (sync == null) return;
-  final String text;
-  if (sync.conflict) {
-    text = 'الجهاز ده محتاج قرارك قبل ما المزامنة تبدأ.';
-  } else if (sync.enabled) {
-    text = 'المزامنة شغالة تلقائياً على أي عدد أجهزة ومتصفحات بنفس الحساب.\nعمليات مستنية الرفع: ${sync.pending}\nعمليات مرفوضة محفوظة: ${sync.rejectedCount}\n${sync.lastError ?? 'مفيش أخطاء'}';
-  } else if (sync.waiting) {
-    text = 'في انتظار المدير يشغّل أول جهاز.';
-  } else {
-    text = 'المزامنة بتتجهز تلقائياً${sync.lastError == null ? '.' : '\n${sync.lastError}'}';
-  }
+  // فتح النافذة نفسه بيحرّك محاولة رفع، والنافذة بتحدّث أرقامها وهي مفتوحة
+  // بدل ما تفضل عارضة "مستنية الرفع: 1" بعد ما العملية تترفع.
+  unawaited(sync.syncNow());
   await showDialog<void>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('حالة المزامنة'),
-      content: Text(text, style: const TextStyle(height: 1.8)),
-      actions: [
-        if (sync.conflict)
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              showConflictDialog(context, store);
-            },
-            child: const Text('حل التعارض'),
-          ),
-        TextButton(
-          onPressed: () {
-            Navigator.pop(ctx);
-            sync.syncNow();
-          },
-          child: const Text('مزامنة الآن'),
-        ),
-        TextButton(
-          onPressed: () {
-            Navigator.pop(ctx);
-            runSyncDiagnosis(context, sync);
-          },
-          child: const Text('فحص الإعدادات'),
-        ),
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
-      ],
+    builder: (ctx) => ListenableBuilder(
+      listenable: sync,
+      builder: (context, _) {
+        final String text;
+        if (sync.conflict) {
+          text = 'الجهاز ده محتاج قرارك قبل ما المزامنة تبدأ.';
+        } else if (sync.enabled) {
+          text =
+              'المزامنة شغالة تلقائياً على أي عدد أجهزة ومتصفحات بنفس الحساب.\n'
+              'عمليات مستنية الرفع: ${sync.pending}\n'
+              'عمليات مرفوضة محفوظة: ${sync.rejectedCount}\n'
+              '${sync.busy ? 'بيزامن دلوقتي...' : (sync.lastError ?? 'مفيش أخطاء')}';
+        } else if (sync.waiting) {
+          text = 'في انتظار المدير يشغّل أول جهاز.';
+        } else {
+          text =
+              'المزامنة بتتجهز تلقائياً${sync.lastError == null ? '.' : '\n${sync.lastError}'}';
+        }
+        return AlertDialog(
+          title: const Text('حالة المزامنة'),
+          content: Text(text, style: const TextStyle(height: 1.8)),
+          actions: [
+            if (sync.conflict)
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  showConflictDialog(context, store);
+                },
+                child: const Text('حل التعارض'),
+              ),
+            TextButton(
+              onPressed: sync.busy
+                  ? null
+                  : () {
+                      Navigator.pop(ctx);
+                      sync.syncNow();
+                    },
+              child: const Text('مزامنة الآن'),
+            ),
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                runSyncDiagnosis(context, sync);
+              },
+              child: const Text('فحص الإعدادات'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        );
+      },
     ),
   );
 }

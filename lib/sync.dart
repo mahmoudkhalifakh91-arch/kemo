@@ -43,6 +43,39 @@ abstract class SyncHost {
 /// بنقارن البيانات بلقطة قديمة (SyncShadow) ونطلّع التغييرات في طابور محفوظ.
 /// كل طلب فيه التغييرات + علامة عملية في ops بشرط إنها جديدة، فإعادة إرسال
 /// نفس الطلب ما تنفذوش مرتين. المخزون بيتبعت increment مش رقم مطلق.
+
+/// دمج طابور محفوظ مع الطابور الحالي من غير ما عملية اترفعت ترجع تاني.
+///
+/// قبل كده الدمج كان اتحاد بسيط: العملية تترفع وتتشال من الذاكرة، وبعدين
+/// الحفظ يقرأ النسخة القديمة من التخزين ويرجّعها، فتفضل "مستنية الرفع: 1"
+/// على طول وتتبعت كل مرة. [doneIds] هي أرقام العمليات اللي خلصت فعلاً.
+List<Map<String, dynamic>> mergeSyncQueueItems(
+  List<Map<String, dynamic>> saved,
+  List<Map<String, dynamic>> current,
+  Iterable<String> doneIds,
+) {
+  final done = doneIds.toSet();
+  final byId = <String, Map<String, dynamic>>{};
+  for (final item in [...saved, ...current]) {
+    final id = '${item['id']}';
+    if (!done.contains(id)) byId[id] = item;
+  }
+  return byId.values.toList();
+}
+
+List<String> mergeDoneSyncIds(
+  Iterable<String> saved,
+  Iterable<String> current,
+) {
+  final out = <String>[];
+  for (final id in [...saved, ...current]) {
+    if (id.isEmpty) continue;
+    out.remove(id);
+    out.add(id);
+  }
+  return out.length > 1000 ? out.sublist(out.length - 1000) : out;
+}
+
 class SyncEngine extends ChangeNotifier {
   SyncEngine(this._prefs, this._auth, this._host) : _inst = _newInstanceId() {
     final uid = _auth.currentUid;
@@ -68,6 +101,8 @@ class SyncEngine extends ChangeNotifier {
   String _settingsJson = '';
   List<Map<String, dynamic>> _outbox = [];
   List<Map<String, dynamic>> _rejected = [];
+  List<String> _doneOutboxIds = [];
+  List<String> _doneRejectedIds = [];
   List<String> _seen = [];
   bool _shadowReady = false;
 
@@ -109,7 +144,8 @@ class SyncEngine extends ChangeNotifier {
   int get pending => _outbox.length;
   int get heldCount => _outbox.where((b) => !_canPush(b)).length;
   int get rejectedCount => _rejected.length;
-  Map<String, dynamic>? get lastRejected => _rejected.isEmpty ? null : _rejected.last;
+  Map<String, dynamic>? get lastRejected =>
+      _rejected.isEmpty ? null : _rejected.last;
   bool get busy => _busy;
   bool get _isManager => _host.user?.isManager ?? false;
   String get _currentRole => _isManager ? 'manager' : 'employee';
@@ -119,14 +155,43 @@ class SyncEngine extends ChangeNotifier {
       .map((e) => e.cast<String, dynamic>())
       .toList();
 
+  List<String> _strings(Object? raw) =>
+      ((raw as List?) ?? const []).map((e) => '$e').toList();
+
+  void _rememberDone(List<String> done, Iterable<Object?> ids) {
+    final merged = mergeDoneSyncIds(done, ids.map((e) => '${e ?? ''}'));
+    done
+      ..clear()
+      ..addAll(merged);
+  }
+
+  void _discardQueues({
+    bool outbox = true,
+    bool rejected = true,
+    bool seen = false,
+  }) {
+    if (outbox) {
+      _rememberDone(_doneOutboxIds, _outbox.map((e) => e['id']));
+      _outbox = [];
+    }
+    if (rejected) {
+      _rememberDone(_doneRejectedIds, _rejected.map((e) => e['id']));
+      _rejected = [];
+    }
+    if (seen) _seen = [];
+  }
+
   void _loadStateFor(String uid, String shop) {
     _uid = uid;
     _shop = shop;
-    _stateKey = '$_statePrefix${Uri.encodeComponent(uid)}_${Uri.encodeComponent(shop)}';
+    _stateKey =
+        '$_statePrefix${Uri.encodeComponent(uid)}_${Uri.encodeComponent(shop)}';
     _ready = false;
     _cursor = '';
     _outbox = [];
     _rejected = [];
+    _doneOutboxIds = [];
+    _doneRejectedIds = [];
     _seen = [];
     _role = null;
     _conflict = false;
@@ -154,33 +219,33 @@ class SyncEngine extends ChangeNotifier {
       final m = jsonDecode(raw) as Map<String, dynamic>;
       _ready = m['ready'] == true;
       _cursor = m['cursor'] as String? ?? '';
-      _outbox = _maps(m['outbox']);
-      _rejected = _maps(m['rejected']);
-      _seen = ((m['seen'] as List?) ?? const []).map((e) => '$e').toList();
+      _doneOutboxIds = mergeDoneSyncIds(const [], _strings(m['doneOutbox']));
+      _doneRejectedIds = mergeDoneSyncIds(
+        const [],
+        _strings(m['doneRejected']),
+      );
+      _outbox = mergeSyncQueueItems(
+        _maps(m['outbox']),
+        const [],
+        _doneOutboxIds,
+      );
+      _rejected = mergeSyncQueueItems(
+        _maps(m['rejected']),
+        const [],
+        _doneRejectedIds,
+      );
+      _seen = _strings(m['seen']);
       _role = m['role'] as String?;
     } catch (_) {
       _ready = false;
       _cursor = '';
-      _outbox = [];
-      _rejected = [];
-      _seen = [];
+      _discardQueues(seen: true);
       _role = null;
     }
     if (migrated) {
       _persist(merge: false);
       unawaited(_prefs.remove(_legacyStateKey));
     }
-  }
-
-  List<Map<String, dynamic>> _mergeById(
-    List<Map<String, dynamic>> a,
-    List<Map<String, dynamic>> b,
-  ) {
-    final byId = <String, Map<String, dynamic>>{};
-    for (final item in [...a, ...b]) {
-      byId['${item['id']}'] = item;
-    }
-    return byId.values.toList();
   }
 
   void _persist({bool merge = true}) {
@@ -194,9 +259,25 @@ class SyncEngine extends ChangeNotifier {
         if (raw != null) {
           final m = jsonDecode(raw) as Map<String, dynamic>;
           if (m['uid'] == null || m['uid'] == _uid) {
-            _outbox = _mergeById(_maps(m['outbox']), _outbox);
-            _rejected = _mergeById(_maps(m['rejected']), _rejected);
-            _seen = {...((m['seen'] as List?) ?? const []).map((e) => '$e'), ..._seen}.toList();
+            _doneOutboxIds = mergeDoneSyncIds(
+              _strings(m['doneOutbox']),
+              _doneOutboxIds,
+            );
+            _doneRejectedIds = mergeDoneSyncIds(
+              _strings(m['doneRejected']),
+              _doneRejectedIds,
+            );
+            _outbox = mergeSyncQueueItems(
+              _maps(m['outbox']),
+              _outbox,
+              _doneOutboxIds,
+            );
+            _rejected = mergeSyncQueueItems(
+              _maps(m['rejected']),
+              _rejected,
+              _doneRejectedIds,
+            );
+            _seen = {..._strings(m['seen']), ..._seen}.toList();
             final savedCursor = m['cursor'] as String? ?? '';
             if (savedCursor.compareTo(_cursor) > 0) _cursor = savedCursor;
             _ready = _ready || m['ready'] == true;
@@ -205,6 +286,8 @@ class SyncEngine extends ChangeNotifier {
         }
       } catch (_) {}
     }
+    _outbox = mergeSyncQueueItems(const [], _outbox, _doneOutboxIds);
+    _rejected = mergeSyncQueueItems(const [], _rejected, _doneRejectedIds);
     if (_seen.length > 400) _seen = _seen.sublist(_seen.length - 400);
     unawaited(
       _prefs.setString(
@@ -217,6 +300,8 @@ class SyncEngine extends ChangeNotifier {
           'cursor': _cursor,
           'outbox': _outbox,
           'rejected': _rejected,
+          'doneOutbox': _doneOutboxIds,
+          'doneRejected': _doneRejectedIds,
           'seen': _seen,
         }),
       ),
@@ -270,10 +355,16 @@ class SyncEngine extends ChangeNotifier {
       final d = _host.data;
       final changes = _shadow.capture(d, isManager: _isManager);
       final settingsNow = jsonEncode(syncSettingsJson(d.settings));
-      final settingsChanged = _isManager && (forceSettings || settingsNow != _settingsJson);
+      final settingsChanged =
+          _isManager && (forceSettings || settingsNow != _settingsJson);
       _settingsJson = settingsNow;
       if (changes.isEmpty && !settingsChanged) return;
-      _outbox.addAll(_buildBatches(changes, settingsChanged ? syncSettingsJson(d.settings) : null));
+      _outbox.addAll(
+        _buildBatches(
+          changes,
+          settingsChanged ? syncSettingsJson(d.settings) : null,
+        ),
+      );
       _lastActivity = DateTime.now();
       _persist();
       notifyListeners();
@@ -286,7 +377,10 @@ class SyncEngine extends ChangeNotifier {
 
   void _schedulePush() {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 150), () => unawaited(syncNow()));
+    _debounce = Timer(
+      const Duration(milliseconds: 150),
+      () => unawaited(syncNow()),
+    );
   }
 
   Future<bool> _prepareIdentity() async {
@@ -302,7 +396,10 @@ class SyncEngine extends ChangeNotifier {
       if (enabled && !_shadowReady) _snapshot();
       return true;
     }
-    if (_ready && _role != null && _role != role && _roleChangeHandledFor != role) {
+    if (_ready &&
+        _role != null &&
+        _role != role &&
+        _roleChangeHandledFor != role) {
       if (_outbox.isEmpty && _rejected.isEmpty) {
         // اترقّى لمدير أو نزل لموظف: نسحب نسخة السيرفر المسموحة للصلاحية الجديدة.
         await _adoptAll(shop);
@@ -322,7 +419,8 @@ class SyncEngine extends ChangeNotifier {
     if (_forcePull || _outbox.any(_canPush) || _lastPullAt == null) return true;
     final now = DateTime.now();
     final sincePull = now.difference(_lastPullAt!);
-    final active = _lastActivity != null && now.difference(_lastActivity!) < _activeWindow;
+    final active =
+        _lastActivity != null && now.difference(_lastActivity!) < _activeWindow;
     return active ? sincePull >= _pollEvery : sincePull >= _idlePollEvery;
   }
 
@@ -357,8 +455,10 @@ class SyncEngine extends ChangeNotifier {
       }
       if (didWork) lastOk = DateTime.now();
       if (heldCount > 0) {
-        lastError = 'فيه $heldCount عملية معلقة لحد ما ترجع بنفس الحساب والصلاحية اللي عملتها';
-      } else if (lastError?.startsWith('فيه ') == true && lastError!.contains('عملية معلقة')) {
+        lastError =
+            'فيه $heldCount عملية معلقة لحد ما ترجع بنفس الحساب والصلاحية اللي عملتها';
+      } else if (lastError?.startsWith('فيه ') == true &&
+          lastError!.contains('عملية معلقة')) {
         lastError = null;
       }
     } on FsException catch (e) {
@@ -373,7 +473,9 @@ class SyncEngine extends ChangeNotifier {
     }
     if (_again && _started) {
       _again = false;
-      unawaited(Future<void>.delayed(const Duration(milliseconds: 300), syncNow));
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 300), syncNow),
+      );
     }
   }
 
@@ -390,7 +492,10 @@ class SyncEngine extends ChangeNotifier {
   }
 
   // ---------- بناء الطلبات ----------
-  static const Map<String, dynamic> _stamp = {'fieldPath': 'updatedAt', 'setToServerValue': 'REQUEST_TIME'};
+  static const Map<String, dynamic> _stamp = {
+    'fieldPath': 'updatedAt',
+    'setToServerValue': 'REQUEST_TIME',
+  };
 
   String _newOpId() =>
       '$_inst-${DateTime.now().millisecondsSinceEpoch}-${Random.secure().nextInt(1 << 30).toRadixString(36)}';
@@ -411,7 +516,10 @@ class SyncEngine extends ChangeNotifier {
         };
         // السجلات اللي ما ينفعش تتكتب فوق بعضها بتتشرط إنها جديدة.
         // الأصناف والعملاء والموردين ممكن يرجعوا من حذف ناعم بنفس الرقم.
-        final mustBeNew = c.collection.appendOnly || c.collection.attributed || c.collection.managerOnly;
+        final mustBeNew =
+            c.collection.appendOnly ||
+            c.collection.attributed ||
+            c.collection.managerOnly;
         return {
           'update': {'name': name, 'fields': encodeFields(j)},
           'updateTransforms': [_stamp],
@@ -422,7 +530,8 @@ class SyncEngine extends ChangeNotifier {
         final changed = <String>[];
         for (final k in c.json!.keys) {
           if (isProduct && k == 'stock') continue;
-          if (jsonEncode(c.json![k]) != jsonEncode(c.prevJson?[k])) changed.add(k);
+          if (jsonEncode(c.json![k]) != jsonEncode(c.prevJson?[k]))
+            changed.add(k);
         }
         final delta = c.stockDelta;
         if (changed.isEmpty && delta == 0) return null;
@@ -458,28 +567,38 @@ class SyncEngine extends ChangeNotifier {
   }
 
   Map<String, dynamic> _settingsWrite(Map<String, dynamic> s) => {
-        'update': {'name': '$_root/shops/$_shop/settings/main', 'fields': encodeFields(s)},
-        'updateTransforms': [_stamp],
-      };
+    'update': {
+      'name': '$_root/shops/$_shop/settings/main',
+      'fields': encodeFields(s),
+    },
+    'updateTransforms': [_stamp],
+  };
 
-  Map<String, dynamic> _markerWrite(String opId, String uid, List<String> paths) => {
-        'update': {
-          'name': '$_root/shops/$_shop/ops/$opId',
-          'fields': {
-            // اسم الحقل قديم للتوافق مع القواعد، وقيمته دلوقتي هوية نسخة التشغيل.
-            'device': {'stringValue': _inst},
-            'uid': {'stringValue': uid},
-            'paths': encodeValue(paths),
-          },
-        },
-        'updateTransforms': [
-          {'fieldPath': 'at', 'setToServerValue': 'REQUEST_TIME'},
-        ],
-        'currentDocument': {'exists': false},
-      };
+  Map<String, dynamic> _markerWrite(
+    String opId,
+    String uid,
+    List<String> paths,
+  ) => {
+    'update': {
+      'name': '$_root/shops/$_shop/ops/$opId',
+      'fields': {
+        // اسم الحقل قديم للتوافق مع القواعد، وقيمته دلوقتي هوية نسخة التشغيل.
+        'device': {'stringValue': _inst},
+        'uid': {'stringValue': uid},
+        'paths': encodeValue(paths),
+      },
+    },
+    'updateTransforms': [
+      {'fieldPath': 'at', 'setToServerValue': 'REQUEST_TIME'},
+    ],
+    'currentDocument': {'exists': false},
+  };
 
   /// بيقسّم التغييرات لطلبات. كل طلب مربوط بالحساب والمحل والصلاحية اللي عملوه.
-  List<Map<String, dynamic>> _buildBatches(List<SyncChange> changes, Map<String, dynamic>? settings) {
+  List<Map<String, dynamic>> _buildBatches(
+    List<SyncChange> changes,
+    Map<String, dynamic>? settings,
+  ) {
     final uid = _auth.currentUid ?? '';
     final out = <Map<String, dynamic>>[];
     var writes = <Map<String, dynamic>>[];
@@ -541,7 +660,9 @@ class SyncEngine extends ChangeNotifier {
         final fields = update['fields'];
         if (fields is! Map) continue;
         final cashier = fields['cashierUid'];
-        if (cashier is Map && cashier['stringValue'] != null && cashier['stringValue'] != _uid) {
+        if (cashier is Map &&
+            cashier['stringValue'] != null &&
+            cashier['stringValue'] != _uid) {
           return false;
         }
       }
@@ -550,7 +671,8 @@ class SyncEngine extends ChangeNotifier {
       if (batch['role'] == 'manager') return false;
       for (final path in (batch['paths'] as List? ?? const [])) {
         final collection = '$path'.split('/').first;
-        if (collection == 'settings' || syncCollectionByName(collection)?.managerOnly == true) {
+        if (collection == 'settings' ||
+            syncCollectionByName(collection)?.managerOnly == true) {
           return false;
         }
       }
@@ -582,6 +704,7 @@ class SyncEngine extends ChangeNotifier {
       if (!_canPush(batch)) continue;
       try {
         await _commit(batch);
+        _rememberDone(_doneOutboxIds, [batch['id']]);
         _outbox.removeWhere((b) => b['id'] == batch['id']);
         pushed++;
         _lastActivity = DateTime.now();
@@ -589,7 +712,10 @@ class SyncEngine extends ChangeNotifier {
         notifyListeners();
       } on FsException catch (e) {
         final permanent =
-            e.status == 400 || e.status == 404 || e.code == 'PERMISSION_DENIED' || e.code == 'FAILED_PRECONDITION';
+            e.status == 400 ||
+            e.status == 404 ||
+            e.code == 'PERMISSION_DENIED' ||
+            e.code == 'FAILED_PRECONDITION';
         if (!permanent) rethrow; // نت / حصة / سيرفر: نحاول بعدين
         // بنحتفظ بالطلب كله ورسالة السيرفر، فتقدر تعيد المحاولة بعد إصلاح السبب
         // بدل ما العملية تضيع أو تفضل تلف في الطابور وتمنع اللي بعدها.
@@ -602,6 +728,7 @@ class SyncEngine extends ChangeNotifier {
           'batch': batch,
           'rejectedAt': DateTime.now().toIso8601String(),
         });
+        _rememberDone(_doneOutboxIds, [batch['id']]);
         _outbox.removeWhere((b) => b['id'] == batch['id']);
         _persist();
         notifyListeners();
@@ -612,7 +739,8 @@ class SyncEngine extends ChangeNotifier {
 
   // ---------- السحب ----------
   DateTime? _parseTs(String s) {
-    final m = RegExp(r'^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$').firstMatch(s);
+    final m = RegExp(r'^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$')
+        .firstMatch(s);
     if (m == null) return null;
     var frac = m.group(2) ?? '';
     if (frac.length > 7) frac = frac.substring(0, 7);
@@ -623,13 +751,17 @@ class SyncEngine extends ChangeNotifier {
     final out = <Map<String, dynamic>>[];
     if (r is List) {
       for (final e in r) {
-        if (e is Map && e['document'] is Map) out.add((e['document'] as Map).cast<String, dynamic>());
+        if (e is Map && e['document'] is Map)
+          out.add((e['document'] as Map).cast<String, dynamic>());
       }
     }
     return out;
   }
 
-  Future<List<Map<String, dynamic>>> _queryOps(DateTime after, {int limit = 1000}) async {
+  Future<List<Map<String, dynamic>>> _queryOps(
+    DateTime after, {
+    int limit = 1000,
+  }) async {
     final body = {
       'structuredQuery': {
         'from': [
@@ -651,7 +783,9 @@ class SyncEngine extends ChangeNotifier {
         'limit': limit,
       },
     };
-    return _docsOf(await _auth.fsRequest('POST', '/shops/$_shop:runQuery', body));
+    return _docsOf(
+      await _auth.fsRequest('POST', '/shops/$_shop:runQuery', body),
+    );
   }
 
   /// وقت آخر عملية على السيرفر (null = السيرفر فاضي).
@@ -670,7 +804,9 @@ class SyncEngine extends ChangeNotifier {
         'limit': 1,
       },
     };
-    final docs = _docsOf(await _auth.fsRequest('POST', '/shops/$shop:runQuery', body));
+    final docs = _docsOf(
+      await _auth.fsRequest('POST', '/shops/$shop:runQuery', body),
+    );
     if (docs.isEmpty) return null;
     final f = decodeFields((docs.first['fields'] as Map?) ?? const {});
     return _parseTs('${f['at']}');
@@ -721,7 +857,9 @@ class SyncEngine extends ChangeNotifier {
     _lastPullAt = DateTime.now();
     _forcePull = false;
     final cursor = DateTime.tryParse(_cursor);
-    var after = cursor == null ? DateTime.utc(1970) : cursor.subtract(const Duration(seconds: 3));
+    var after = cursor == null
+        ? DateTime.utc(1970)
+        : cursor.subtract(const Duration(seconds: 3));
     var newest = cursor;
     final fetch = <String>{};
     final newSeen = <String>[];
@@ -769,7 +907,9 @@ class SyncEngine extends ChangeNotifier {
     _persist();
   }
 
-  Future<({bool applied, bool complete})> _fetchAndApply(Set<String> paths) async {
+  Future<({bool applied, bool complete})> _fetchAndApply(
+    Set<String> paths,
+  ) async {
     final wanted = <String>[];
     for (final path in paths) {
       final parts = path.split('/');
@@ -777,7 +917,8 @@ class SyncEngine extends ChangeNotifier {
       if (parts[0] != 'settings') {
         final collection = syncCollectionByName(parts[0]);
         if (collection == null) continue;
-        if ((collection.managerOnly || collection.managerRead) && !_isManager) continue;
+        if ((collection.managerOnly || collection.managerRead) && !_isManager)
+          continue;
       }
       wanted.add(path);
     }
@@ -846,7 +987,10 @@ class SyncEngine extends ChangeNotifier {
         return 1;
       }
       if (collection.name == 'products') {
-        final stock = _round3(((fields['stock'] as num?)?.toDouble() ?? 0) + (_pendingStockMap[id] ?? 0));
+        final stock = _round3(
+          ((fields['stock'] as num?)?.toDouble() ?? 0) +
+              (_pendingStockMap[id] ?? 0),
+        );
         fields['stock'] = stock;
         if (pending) {
           final i = data.products.indexWhere((p) => p.id == id);
@@ -889,9 +1033,12 @@ class SyncEngine extends ChangeNotifier {
   Future<void> _maybeAutoSetup() async {
     if (_conflict) return;
     final now = DateTime.now();
-    final active = _lastActivity != null && now.difference(_lastActivity!) < _activeWindow;
+    final active =
+        _lastActivity != null && now.difference(_lastActivity!) < _activeWindow;
     final retryEvery = active ? _pollEvery : _idlePollEvery;
-    if (!_forcePull && _lastSetupTry != null && now.difference(_lastSetupTry!) < retryEvery) {
+    if (!_forcePull &&
+        _lastSetupTry != null &&
+        now.difference(_lastSetupTry!) < retryEvery) {
       return;
     }
     _lastSetupTry = now;
@@ -909,7 +1056,8 @@ class SyncEngine extends ChangeNotifier {
     if (shop == null) return;
     final hasData = await _newestOp(shop) != null;
     final d = _host.data;
-    final hasLocalWork = d.products.isNotEmpty ||
+    final hasLocalWork =
+        d.products.isNotEmpty ||
         d.customers.isNotEmpty ||
         d.suppliers.isNotEmpty ||
         d.sales.isNotEmpty ||
@@ -921,7 +1069,8 @@ class SyncEngine extends ChangeNotifier {
         d.purchases.isNotEmpty ||
         d.returns.isNotEmpty ||
         d.shifts.isNotEmpty ||
-        jsonEncode(syncSettingsJson(d.settings)) != jsonEncode(syncSettingsJson(AppSettings()));
+        jsonEncode(syncSettingsJson(d.settings)) !=
+            jsonEncode(syncSettingsJson(AppSettings()));
     if (!hasData && !_isManager) {
       _waiting = true;
       return;
@@ -942,14 +1091,16 @@ class SyncEngine extends ChangeNotifier {
   }) async {
     _waiting = false;
     if (discardPending) {
-      _outbox = [];
-      _rejected = [];
-      _seen = [];
+      _discardQueues(seen: true);
     }
     if (upload) {
       final tmp = SyncShadow();
       final d = _host.data;
-      _outbox = _buildBatches(tmp.capture(d, isManager: true), syncSettingsJson(d.settings));
+      _rememberDone(_doneOutboxIds, _outbox.map((e) => e['id']));
+      _outbox = _buildBatches(
+        tmp.capture(d, isManager: true),
+        syncSettingsJson(d.settings),
+      );
       _ready = true;
       _role = _currentRole;
       _snapshot();
@@ -990,13 +1141,19 @@ class SyncEngine extends ChangeNotifier {
     final newest = await _newestOp(shop);
     final loaded = <SyncCollection, List<Map<String, dynamic>>>{};
     for (final collection in syncCollections) {
-      if ((collection.managerOnly || collection.managerRead) && !_isManager) continue;
+      if ((collection.managerOnly || collection.managerRead) && !_isManager)
+        continue;
       loaded[collection] = await _listAll(shop, collection.name);
     }
     Map<String, dynamic>? settings;
     try {
-      final response = await _auth.fsRequest('GET', '/shops/$shop/settings/main');
-      settings = decodeFields(((response as Map)['fields'] as Map?) ?? const {});
+      final response = await _auth.fsRequest(
+        'GET',
+        '/shops/$shop/settings/main',
+      );
+      settings = decodeFields(
+        ((response as Map)['fields'] as Map?) ?? const {},
+      );
     } on FsException catch (e) {
       if (e.status != 404) rethrow;
     }
@@ -1020,15 +1177,25 @@ class SyncEngine extends ChangeNotifier {
     _snapshot();
   }
 
-  Future<List<Map<String, dynamic>>> _listAll(String shop, String collection) async {
+  Future<List<Map<String, dynamic>>> _listAll(
+    String shop,
+    String collection,
+  ) async {
     final out = <Map<String, dynamic>>[];
     String? token;
     do {
-      final query = token == null ? 'pageSize=300' : 'pageSize=300&pageToken=${Uri.encodeQueryComponent(token)}';
-      final response = await _auth.fsRequest('GET', '/shops/$shop/$collection?$query');
+      final query = token == null
+          ? 'pageSize=300'
+          : 'pageSize=300&pageToken=${Uri.encodeQueryComponent(token)}';
+      final response = await _auth.fsRequest(
+        'GET',
+        '/shops/$shop/$collection?$query',
+      );
       if (response is! Map) break;
       for (final doc in (response['documents'] as List? ?? const [])) {
-        final fields = decodeFields(((doc as Map)['fields'] as Map?) ?? const {});
+        final fields = decodeFields(
+          ((doc as Map)['fields'] as Map?) ?? const {},
+        );
         if (fields['deleted'] == true) continue;
         fields.remove('deleted');
         fields.remove('updatedAt');
@@ -1051,9 +1218,7 @@ class SyncEngine extends ChangeNotifier {
     notifyListeners();
     try {
       await _adoptAll(_shop!);
-      _outbox = [];
-      _rejected = [];
-      _seen = [];
+      _discardQueues(seen: true);
       _persist(merge: false);
       _host.remoteApplied();
       lastOk = DateTime.now();
@@ -1068,19 +1233,37 @@ class SyncEngine extends ChangeNotifier {
     if (_rejected.isEmpty) return;
     final batches = <Map<String, dynamic>>[];
     for (final rejected in _rejected) {
-      final batch = rejected['batch'];
-      if (batch is Map) batches.add(batch.cast<String, dynamic>());
+      _rememberDone(_doneRejectedIds, [rejected['id']]);
+      final rawBatch = rejected['batch'];
+      if (rawBatch is! Map) continue;
+      // رقم عملية جديد للمحاولة، علشان رقم العملية المرفوضة القديم ما يرجعش
+      // من التخزين ولا يتلخبط مع علامة العملية على السيرفر.
+      final batch = (jsonDecode(jsonEncode(rawBatch)) as Map)
+          .cast<String, dynamic>();
+      final oldId = '${batch['id']}';
+      final newId = _newOpId();
+      batch['id'] = newId;
+      for (final write in _maps(batch['writes'])) {
+        final update = write['update'];
+        if (update is Map && '${update['name']}'.endsWith('/ops/$oldId')) {
+          update['name'] = '${update['name']}'.replaceFirst(
+            '/ops/$oldId',
+            '/ops/$newId',
+          );
+        }
+      }
+      batches.add(batch);
     }
     _outbox.addAll(batches);
     _rejected = [];
-    _persist(merge: false);
+    _persist();
     notifyListeners();
     unawaited(syncNow(forcePull: true));
   }
 
   void clearRejected() {
-    _rejected = [];
-    _persist(merge: false);
+    _discardQueues(outbox: false);
+    _persist();
     notifyListeners();
   }
 
@@ -1097,7 +1280,9 @@ class SyncEngine extends ChangeNotifier {
       return out;
     }
     ok('داخل بحساب: ${_host.user?.username ?? ''} (${_host.user?.role ?? ''})');
-    info('نفس الحساب يقدر يفتح على أي عدد أجهزة ومتصفحات وتبويبات، من غير حروف أجهزة');
+    info(
+      'نفس الحساب يقدر يفتح على أي عدد أجهزة ومتصفحات وتبويبات، من غير حروف أجهزة',
+    );
 
     String shop;
     try {
@@ -1110,9 +1295,13 @@ class SyncEngine extends ChangeNotifier {
 
     try {
       final response = await _auth.fsRequest('GET', '/users/$uid');
-      final fields = decodeFields(((response as Map)['fields'] as Map?) ?? const {});
+      final fields = decodeFields(
+        ((response as Map)['fields'] as Map?) ?? const {},
+      );
       if ('${fields['shopId']}' != shop) {
-        bad('كود المحل على السيرفر (${fields['shopId']}) غير المحفوظ على الجهاز. اعمل تسجيل خروج ودخول');
+        bad(
+          'كود المحل على السيرفر (${fields['shopId']}) غير المحفوظ على الجهاز. اعمل تسجيل خروج ودخول',
+        );
       } else {
         ok('الحساب موجود في Firestore ومربوط بنفس المحل');
       }
@@ -1124,7 +1313,9 @@ class SyncEngine extends ChangeNotifier {
       } else if (e.status == 404) {
         bad('مفيش صف للحساب ده في مجموعة users (رقمه $uid)');
       } else if (e.code == 'PERMISSION_DENIED') {
-        bad('القواعد رافضة القراءة. انشر firebase/firestore.rules من Firestore > Rules');
+        bad(
+          'القواعد رافضة القراءة. انشر firebase/firestore.rules من Firestore > Rules',
+        );
       } else {
         bad('خطأ من السيرفر: ${e.code} ${e.message}');
       }
@@ -1141,7 +1332,9 @@ class SyncEngine extends ChangeNotifier {
       }
     } on FsException catch (e) {
       if (e.code == 'PERMISSION_DENIED') {
-        bad('القواعد مش بتسمح بقراءة shops/$shop. غالباً قواعد Firestore القديمة لسه منشورة');
+        bad(
+          'القواعد مش بتسمح بقراءة shops/$shop. غالباً قواعد Firestore القديمة لسه منشورة',
+        );
       } else {
         bad('تعذّرت قراءة بيانات المحل: ${e.code} ${e.message}');
       }
@@ -1153,9 +1346,13 @@ class SyncEngine extends ChangeNotifier {
         final users = await _auth.listUsers();
         ok('المستخدمين المربوطين بالمحل ده: ${users.length}');
         for (final user in users) {
-          out.add('     - ${user['username']} (${user['role']})${user['active'] == true ? '' : ' [موقوف]'}');
+          out.add(
+            '     - ${user['username']} (${user['role']})${user['active'] == true ? '' : ' [موقوف]'}',
+          );
         }
-        info('أي مستخدم مش ظاهر هنا shopId بتاعه مختلف. صلّحه من Firestore > users');
+        info(
+          'أي مستخدم مش ظاهر هنا shopId بتاعه مختلف. صلّحه من Firestore > users',
+        );
       } catch (_) {
         info('تعذّر تحميل قائمة المستخدمين');
       }
@@ -1163,7 +1360,9 @@ class SyncEngine extends ChangeNotifier {
 
     if (!enabled) {
       if (_conflict) {
-        bad('الجهاز فيه عمليات مش على السيرفر والسيرفر فيه بيانات. محتاج قرارك (حل التعارض)');
+        bad(
+          'الجهاز فيه عمليات مش على السيرفر والسيرفر فيه بيانات. محتاج قرارك (حل التعارض)',
+        );
       } else if (_waiting) {
         info('في انتظار المدير يشغّل أول جهاز');
       } else {
@@ -1171,10 +1370,14 @@ class SyncEngine extends ChangeNotifier {
       }
     } else {
       ok('المزامنة مفعّلة للحساب والمحل الحاليين');
-      info('عمليات مستنية الرفع: $pending | معلقة لحساب/صلاحية تانية: $heldCount | مرفوضة: $rejectedCount');
+      info(
+        'عمليات مستنية الرفع: $pending | معلقة لحساب/صلاحية تانية: $heldCount | مرفوضة: $rejectedCount',
+      );
       final rejected = lastRejected;
       if (rejected != null) {
-        bad('آخر عملية مرفوضة: ${rejected['error']} ${rejected['message'] ?? ''} | ${rejected['paths']}');
+        bad(
+          'آخر عملية مرفوضة: ${rejected['error']} ${rejected['message'] ?? ''} | ${rejected['paths']}',
+        );
       }
       if (lastError != null) bad(lastError!);
     }
@@ -1195,7 +1398,9 @@ class SyncEngine extends ChangeNotifier {
       }
     } on FsException catch (e) {
       if (e.status == 403 || e.code == 'PERMISSION_DENIED') {
-        throw PosException('قواعد Firestore بتمنع المسح. الصق firestore.rules الجديدة في Rules واضغط Publish');
+        throw PosException(
+          'قواعد Firestore بتمنع المسح. الصق firestore.rules الجديدة في Rules واضغط Publish',
+        );
       }
       throw PosException('تعذّر المسح من السيرفر (${e.code})');
     } finally {
@@ -1206,8 +1411,12 @@ class SyncEngine extends ChangeNotifier {
 
   Future<void> _deleteAllDocs(String shop, String collection) async {
     while (true) {
-      final response = await _auth.fsRequest('GET', '/shops/$shop/$collection?pageSize=300&mask.fieldPaths=deleted');
-      final docs = (response is Map ? response['documents'] as List? : null) ?? const [];
+      final response = await _auth.fsRequest(
+        'GET',
+        '/shops/$shop/$collection?pageSize=300&mask.fieldPaths=deleted',
+      );
+      final docs =
+          (response is Map ? response['documents'] as List? : null) ?? const [];
       if (docs.isEmpty) return;
       final names = [for (final doc in docs) (doc as Map)['name'] as String];
       for (var i = 0; i < names.length; i += 200) {
@@ -1222,9 +1431,7 @@ class SyncEngine extends ChangeNotifier {
 
   /// بعد مسح البيانات المحلية والسيرفر: نصفّر الطابور واللقطة علشان المسح ميتبعتش كأنه حذف.
   void afterLocalWipe() {
-    _outbox = [];
-    _rejected = [];
-    _seen = [];
+    _discardQueues(seen: true);
     _cursor = '';
     _snapshot();
     _persist(merge: false);
@@ -1235,9 +1442,7 @@ class SyncEngine extends ChangeNotifier {
   void disable() {
     stop();
     _ready = false;
-    _outbox = [];
-    _rejected = [];
-    _seen = [];
+    _discardQueues(seen: true);
     _cursor = '';
     _shadowReady = false;
     lastError = null;
