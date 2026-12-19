@@ -7,15 +7,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auth.dart';
 import 'config.dart';
-import 'core/device_ids.dart';
 import 'core/firestore_codec.dart';
 import 'core/models.dart';
 import 'core/pos_data.dart';
 import 'core/sync_diff.dart';
 
-const _stateKey = 'khalifa_sync_v1';
+const _legacyStateKey = 'khalifa_sync_v1';
+const _statePrefix = 'khalifa_sync_v2_';
 const _root = 'projects/$firebaseProjectId/databases/(default)/documents';
-const _pollEvery = Duration(seconds: 15);
+const _pollEvery = Duration(seconds: 3);
+const _idlePollEvery = Duration(seconds: 15);
+const _activeWindow = Duration(minutes: 2);
 const _backupKey = 'khalifa_pre_sync_backup_v1';
 const _maxWrites = 150; // أقصى عدد كتابات في الطلب الواحد (غير علامة العملية)
 const _maxBytes = 1500000; // وأقصى حجم تقريبي للطلب
@@ -29,16 +31,23 @@ abstract class SyncHost {
   void remoteApplied();
 }
 
-/// مزامنة بيانات المحل مع Firestore.
+/// مزامنة بيانات المحل مع Firestore من غير حروف أجهزة.
 ///
-/// الفكرة: التطبيق بيشتغل على نسخته المحلية دايماً (فشغال أوفلاين)، وبعد كل عملية بنقارن
-/// البيانات بلقطة قديمة (SyncShadow) ونطلّع التغييرات في طابور (outbox). الطابور بيترفع
-/// لما فيه نت: كل طلب فيه التغييرات + "علامة عملية" في مجموعة ops بشرط إنها جديدة، فلو
-/// الطلب اتبعت مرتين مبيتنفذش مرتين. المخزون بيتبعت كـ increment مش رقم جديد.
-/// وكل دقيقة بنسأل عن العمليات الجديدة (ops) وبنسحب المستندات اللي اتغيّرت بس.
+/// نفس الحساب يقدر يفتح على أي عدد من الأجهزة والمتصفحات والتبويبات: مفيش
+/// تسجيل جهاز ولا حد A-Z. الأرقام الجديدة عالمية وعشوائية (شوف global_ids)،
+/// وكل نسخة شغالة ليها هوية مؤقتة في الذاكرة بس علشان تفرّق عملياتها عن
+/// عمليات باقي النسخ وهي بتسحب. حالة الطابور منفصلة لكل حساب ومحل، فعمليات
+/// حساب ما تترفعش تحت حساب تاني لو اتبدّل الدخول على نفس الجهاز.
+///
+/// التطبيق بيشتغل على نسخته المحلية دايماً (فشغال أوفلاين). بعد كل عملية
+/// بنقارن البيانات بلقطة قديمة (SyncShadow) ونطلّع التغييرات في طابور محفوظ.
+/// كل طلب فيه التغييرات + علامة عملية في ops بشرط إنها جديدة، فإعادة إرسال
+/// نفس الطلب ما تنفذوش مرتين. المخزون بيتبعت increment مش رقم مطلق.
 class SyncEngine extends ChangeNotifier {
-  SyncEngine(this._prefs, this._auth, this._host) {
-    _load();
+  SyncEngine(this._prefs, this._auth, this._host) : _inst = _newInstanceId() {
+    final uid = _auth.currentUid;
+    final shop = _auth.cachedShopId;
+    if (uid != null && shop != null) _loadStateFor(uid, shop);
   }
 
   final SharedPreferences _prefs;
@@ -46,17 +55,21 @@ class SyncEngine extends ChangeNotifier {
   final SyncHost _host;
   final SyncShadow _shadow = SyncShadow();
 
-  String? _letter;
-  // هوية التثبيت (المتصفح/الجهاز ده): بتتحفظ محلياً، وبتفرّق عمليات الأجهزة اللي بتشارك نفس الحرف.
-  String? _inst;
-  String get _instId => _inst ??= 'i${Random().nextInt(1 << 30).toRadixString(36)}';
+  /// هوية نسخة التشغيل الحالية فقط. مش بتتحفظ ومش بتتسجل على السيرفر،
+  /// فكل تبويب/متصفح/جهاز جديد يقدر يشتغل فوراً من غير أي حجز.
+  final String _inst;
+
+  String? _uid;
   String? _shop;
+  String? _stateKey;
+  String? _role;
   bool _ready = false;
   String _cursor = '';
   String _settingsJson = '';
   List<Map<String, dynamic>> _outbox = [];
   List<Map<String, dynamic>> _rejected = [];
   List<String> _seen = [];
+  bool _shadowReady = false;
 
   Timer? _timer;
   Timer? _debounce;
@@ -65,58 +78,141 @@ class SyncEngine extends ChangeNotifier {
   bool _started = false;
   bool _conflict = false;
   bool _waiting = false;
+  bool _forcePull = false;
+  int _generation = 0;
+  DateTime? _lastActivity;
+  DateTime? _lastPullAt;
+  DateTime? _lastSetupTry;
+  String? _roleChangeHandledFor;
+  String? _preparedIdentityKey;
   Set<String> _pendingSet = {};
   Map<int, double> _pendingStockMap = {};
 
   String? lastError;
   DateTime? lastOk;
 
+  static String _newInstanceId() {
+    final r = Random.secure();
+    return 'i${r.nextInt(1 << 30).toRadixString(36)}${r.nextInt(1 << 30).toRadixString(36)}';
+  }
+
   // ---------- الحالة ----------
-  bool get enabled => _ready && _letter != null && _shop != null;
-  String get letter => _letter ?? '';
+  bool get enabled => _ready && _uid != null && _shop != null;
   String? get shopId => _shop;
 
-  /// الجهاز عليه فواتير مش على السيرفر والسيرفر فيه بيانات: محتاج قرار المستخدم (مرة واحدة).
+  /// الجهاز عليه عمليات مش على السيرفر والسيرفر فيه بيانات: محتاج قرار المستخدم.
   bool get conflict => _conflict;
 
   /// السيرفر لسه فاضي ومستني المدير يشغّل أول جهاز.
   bool get waiting => _waiting;
   String? get preSyncBackup => _prefs.getString(_backupKey);
-  int get deviceNo => deviceNoOfLetter(_letter ?? '');
   int get pending => _outbox.length;
+  int get heldCount => _outbox.where((b) => !_canPush(b)).length;
   int get rejectedCount => _rejected.length;
+  Map<String, dynamic>? get lastRejected => _rejected.isEmpty ? null : _rejected.last;
   bool get busy => _busy;
   bool get _isManager => _host.user?.isManager ?? false;
+  String get _currentRole => _isManager ? 'manager' : 'employee';
 
-  void _load() {
-    final raw = _prefs.getString(_stateKey);
+  List<Map<String, dynamic>> _maps(Object? raw) => ((raw as List?) ?? const [])
+      .whereType<Map>()
+      .map((e) => e.cast<String, dynamic>())
+      .toList();
+
+  void _loadStateFor(String uid, String shop) {
+    _uid = uid;
+    _shop = shop;
+    _stateKey = '$_statePrefix${Uri.encodeComponent(uid)}_${Uri.encodeComponent(shop)}';
+    _ready = false;
+    _cursor = '';
+    _outbox = [];
+    _rejected = [];
+    _seen = [];
+    _role = null;
+    _conflict = false;
+    _waiting = false;
+    _shadowReady = false;
+    _roleChangeHandledFor = null;
+    _preparedIdentityKey = null;
+
+    var raw = _prefs.getString(_stateKey!);
+    var migrated = false;
+    if (raw == null) {
+      final legacy = _prefs.getString(_legacyStateKey);
+      if (legacy != null) {
+        try {
+          final m = jsonDecode(legacy) as Map<String, dynamic>;
+          if (m['shop'] == shop) {
+            raw = legacy;
+            migrated = true;
+          }
+        } catch (_) {}
+      }
+    }
     if (raw == null) return;
     try {
       final m = jsonDecode(raw) as Map<String, dynamic>;
-      _letter = m['letter'] as String?;
-      _inst = m['inst'] as String?;
-      _shop = m['shop'] as String?;
       _ready = m['ready'] == true;
       _cursor = m['cursor'] as String? ?? '';
       _outbox = _maps(m['outbox']);
       _rejected = _maps(m['rejected']);
       _seen = ((m['seen'] as List?) ?? const []).map((e) => '$e').toList();
+      _role = m['role'] as String?;
     } catch (_) {
-      // حالة تالفة: نبدأ من الأول (البيانات المحلية سليمة)
+      _ready = false;
+      _cursor = '';
+      _outbox = [];
+      _rejected = [];
+      _seen = [];
+      _role = null;
+    }
+    if (migrated) {
+      _persist(merge: false);
+      unawaited(_prefs.remove(_legacyStateKey));
     }
   }
 
-  List<Map<String, dynamic>> _maps(Object? raw) =>
-      ((raw as List?) ?? const []).map((e) => (e as Map).cast<String, dynamic>()).toList();
+  List<Map<String, dynamic>> _mergeById(
+    List<Map<String, dynamic>> a,
+    List<Map<String, dynamic>> b,
+  ) {
+    final byId = <String, Map<String, dynamic>>{};
+    for (final item in [...a, ...b]) {
+      byId['${item['id']}'] = item;
+    }
+    return byId.values.toList();
+  }
 
-  void _persist() {
+  void _persist({bool merge = true}) {
+    final key = _stateKey;
+    if (key == null) return;
+    if (merge) {
+      // نفس الحساب ممكن يكون مفتوح في أكتر من تبويب على نفس المتصفح.
+      // بندمج الطابور المحفوظ بدل ما تبويب يمسح عمليات تبويب تاني لسه ما اترفعتش.
+      try {
+        final raw = _prefs.getString(key);
+        if (raw != null) {
+          final m = jsonDecode(raw) as Map<String, dynamic>;
+          if (m['uid'] == null || m['uid'] == _uid) {
+            _outbox = _mergeById(_maps(m['outbox']), _outbox);
+            _rejected = _mergeById(_maps(m['rejected']), _rejected);
+            _seen = {...((m['seen'] as List?) ?? const []).map((e) => '$e'), ..._seen}.toList();
+            final savedCursor = m['cursor'] as String? ?? '';
+            if (savedCursor.compareTo(_cursor) > 0) _cursor = savedCursor;
+            _ready = _ready || m['ready'] == true;
+            _role ??= m['role'] as String?;
+          }
+        }
+      } catch (_) {}
+    }
+    if (_seen.length > 400) _seen = _seen.sublist(_seen.length - 400);
     unawaited(
       _prefs.setString(
-        _stateKey,
+        key,
         jsonEncode({
-          'letter': _letter,
-          'inst': _inst,
+          'uid': _uid,
           'shop': _shop,
+          'role': _role,
           'ready': _ready,
           'cursor': _cursor,
           'outbox': _outbox,
@@ -127,82 +223,155 @@ class SyncEngine extends ChangeNotifier {
     );
   }
 
+  void _snapshot() {
+    final d = _host.data;
+    _shadow.snapshot(d, isManager: _isManager);
+    _settingsJson = jsonEncode(syncSettingsJson(d.settings));
+    _shadowReady = true;
+  }
+
   // ---------- تشغيل وإيقاف ----------
-  /// بيشتغل بعد تسجيل الدخول: لو المزامنة لسه مش مجهّزة بيجهّزها لوحده، وبعدين بيرفع ويسحب باستمرار.
   void start() {
-    if (_started) return;
-    _started = true;
-    if (enabled) {
-      final d = _host.data;
-      _shadow.snapshot(d, isManager: _isManager);
-      _settingsJson = jsonEncode(syncSettingsJson(d.settings));
-      final before = '${d.nextId}/${d.nextInvoice}';
-      _recoverCounters();
-      if (before != '${d.nextId}/${d.nextInvoice}') _host.remoteApplied();
+    if (_started) {
+      unawaited(syncNow(forcePull: true));
+      return;
     }
+    _started = true;
+    _forcePull = true;
+    _lastActivity = DateTime.now();
+    final uid = _auth.currentUid;
+    final shop = _auth.cachedShopId;
+    if (uid != null && shop != null && (_uid != uid || _shop != shop)) {
+      _loadStateFor(uid, shop);
+    }
+    if (enabled) _snapshot();
+    _timer?.cancel();
     _timer = Timer.periodic(_pollEvery, (_) => unawaited(syncNow()));
-    unawaited(syncNow());
+    unawaited(syncNow(forcePull: true));
   }
 
   void stop() {
+    _started = false;
+    _generation++;
     _timer?.cancel();
     _debounce?.cancel();
     _timer = null;
-    _started = false;
+    _debounce = null;
   }
 
   /// بنناديها بعد كل عملية على البيانات: بتطلّع التغييرات وتحطها في الطابور.
-  void capture() {
+  void capture({bool forceSettings = false}) {
     if (!_started || !enabled) return;
+    if (!_shadowReady) {
+      _snapshot();
+      return;
+    }
     try {
       final d = _host.data;
       final changes = _shadow.capture(d, isManager: _isManager);
       final settingsNow = jsonEncode(syncSettingsJson(d.settings));
-      final settingsChanged = _isManager && settingsNow != _settingsJson;
+      final settingsChanged = _isManager && (forceSettings || settingsNow != _settingsJson);
       _settingsJson = settingsNow;
       if (changes.isEmpty && !settingsChanged) return;
       _outbox.addAll(_buildBatches(changes, settingsChanged ? syncSettingsJson(d.settings) : null));
+      _lastActivity = DateTime.now();
       _persist();
       notifyListeners();
       _schedulePush();
-    } catch (_) {
-      lastError = 'تعذّر تجهيز التغييرات للمزامنة';
+    } catch (e) {
+      lastError = 'تعذّر تجهيز التغييرات للمزامنة: $e';
       notifyListeners();
     }
   }
 
   void _schedulePush() {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 300), () => unawaited(syncNow()));
+    _debounce = Timer(const Duration(milliseconds: 150), () => unawaited(syncNow()));
+  }
+
+  Future<bool> _prepareIdentity() async {
+    final uid = _auth.currentUid;
+    if (uid == null) return false;
+    final shop = _auth.cachedShopId ?? await _auth.syncShopId();
+    if (_uid != uid || _shop != shop || _stateKey == null) {
+      _loadStateFor(uid, shop);
+    }
+    final role = _currentRole;
+    final identityKey = '$uid|$shop|$role';
+    if (_preparedIdentityKey == identityKey && _uid == uid && _shop == shop) {
+      if (enabled && !_shadowReady) _snapshot();
+      return true;
+    }
+    if (_ready && _role != null && _role != role && _roleChangeHandledFor != role) {
+      if (_outbox.isEmpty && _rejected.isEmpty) {
+        // اترقّى لمدير أو نزل لموظف: نسحب نسخة السيرفر المسموحة للصلاحية الجديدة.
+        await _adoptAll(shop);
+      } else {
+        lastError = 'اتغيرت صلاحية الحساب وفيه عمليات معلقة. العمليات دي هتفضل محفوظة ومش هتترفع بصلاحية غلط';
+      }
+      _roleChangeHandledFor = role;
+    }
+    _role = role;
+    if (enabled && !_shadowReady) _snapshot();
+    _persist();
+    _preparedIdentityKey = identityKey;
+    return true;
+  }
+
+  bool _shouldPull() {
+    if (_forcePull || _outbox.any(_canPush) || _lastPullAt == null) return true;
+    final now = DateTime.now();
+    final sincePull = now.difference(_lastPullAt!);
+    final active = _lastActivity != null && now.difference(_lastActivity!) < _activeWindow;
+    return active ? sincePull >= _pollEvery : sincePull >= _idlePollEvery;
   }
 
   /// دورة مزامنة: رفع الطابور ثم سحب التغييرات الجديدة.
-  Future<void> syncNow() async {
+  ///
+  /// الرفع بيحصل بعد العملية على طول. السحب كل 3 ثواني وانت شغال، وكل
+  /// 15 ثانية في الخمول علشان ما نخلصش حصة Firestore المجانية بسرعة.
+  Future<void> syncNow({bool forcePull = false}) async {
     if (!_started) return;
+    if (forcePull) _forcePull = true;
     if (_busy) {
       _again = true;
       return;
     }
-    if (!enabled) {
-      await _autoSetup();
-      return;
-    }
+    final generation = _generation;
     _busy = true;
-    lastError = null;
     notifyListeners();
     try {
-      await _push();
-      await _pull();
-      lastOk = DateTime.now();
+      if (!await _prepareIdentity()) return;
+      if (generation != _generation || !_started) return;
+      if (!enabled) {
+        await _maybeAutoSetup();
+        return;
+      }
+      var didWork = false;
+      final pushed = await _push(generation);
+      didWork = pushed > 0;
+      if (generation != _generation || !_started) return;
+      if (_shouldPull()) {
+        await _pull(generation);
+        didWork = true;
+      }
+      if (didWork) lastOk = DateTime.now();
+      if (heldCount > 0) {
+        lastError = 'فيه $heldCount عملية معلقة لحد ما ترجع بنفس الحساب والصلاحية اللي عملتها';
+      } else if (lastError?.startsWith('فيه ') == true && lastError!.contains('عملية معلقة')) {
+        lastError = null;
+      }
     } on FsException catch (e) {
       lastError = _explain(e);
-    } catch (_) {
-      lastError = 'تعذّرت المزامنة';
+    } on PosException catch (e) {
+      lastError = e.message;
+    } catch (e) {
+      lastError = 'تعذّرت المزامنة: $e';
     } finally {
       _busy = false;
       notifyListeners();
     }
-    if (_again) {
+    if (_again && _started) {
       _again = false;
       unawaited(Future<void>.delayed(const Duration(milliseconds: 300), syncNow));
     }
@@ -213,24 +382,35 @@ class SyncEngine extends ChangeNotifier {
     if (e.code == 'RESOURCE_EXHAUSTED' || e.status == 429) {
       return 'حصة Firebase اليومية خلصت. المزامنة هتكمل بعد التجديد والتطبيق شغال عادي';
     }
-    if (e.code == 'PERMISSION_DENIED') return 'مفيش صلاحية. راجع قواعد Firestore (firestore.rules)';
+    if (e.code == 'PERMISSION_DENIED') {
+      return 'مفيش صلاحية. راجع قواعد Firestore وبيانات الحساب والمحل';
+    }
     if (e.status == 401) return 'سجّل دخول تاني';
-    return 'خطأ من السيرفر: ${e.code}';
+    return 'خطأ من السيرفر: ${e.code}${e.message.isEmpty ? '' : ' - ${e.message}'}';
   }
 
   // ---------- بناء الطلبات ----------
   static const Map<String, dynamic> _stamp = {'fieldPath': 'updatedAt', 'setToServerValue': 'REQUEST_TIME'};
 
-  String _newOpId() => '${_letter ?? 'X'}-$_instId-${DateTime.now().millisecondsSinceEpoch}-${Random().nextInt(1 << 30).toRadixString(36)}';
+  String _newOpId() =>
+      '$_inst-${DateTime.now().millisecondsSinceEpoch}-${Random.secure().nextInt(1 << 30).toRadixString(36)}';
 
   Map<String, dynamic>? _writeFor(SyncChange c, String uid) {
     final name = '$_root/shops/$_shop/${c.collection.name}/${c.id}';
     switch (c.kind) {
       case ChangeKind.create:
-        final j = <String, dynamic>{...c.json!, if (c.collection.attributed) 'cashierUid': uid};
+        final j = <String, dynamic>{
+          ...c.json!,
+          if (c.collection.attributed) 'cashierUid': uid,
+          'deleted': false,
+        };
+        // السجلات اللي ما ينفعش تتكتب فوق بعضها بتتشرط إنها جديدة.
+        // الأصناف والعملاء والموردين ممكن يرجعوا من حذف ناعم بنفس الرقم.
+        final mustBeNew = c.collection.appendOnly || c.collection.attributed || c.collection.managerOnly;
         return {
           'update': {'name': name, 'fields': encodeFields(j)},
           'updateTransforms': [_stamp],
+          if (mustBeNew) 'currentDocument': {'exists': false},
         };
       case ChangeKind.update:
         final isProduct = c.collection.name == 'products';
@@ -281,7 +461,8 @@ class SyncEngine extends ChangeNotifier {
         'update': {
           'name': '$_root/shops/$_shop/ops/$opId',
           'fields': {
-            'device': {'stringValue': _letter ?? ''},
+            // اسم الحقل قديم للتوافق مع القواعد، وقيمته دلوقتي هوية نسخة التشغيل.
+            'device': {'stringValue': _inst},
             'uid': {'stringValue': uid},
             'paths': encodeValue(paths),
           },
@@ -292,7 +473,7 @@ class SyncEngine extends ChangeNotifier {
         'currentDocument': {'exists': false},
       };
 
-  /// بيقسّم التغييرات لطلبات (كل طلب = commit واحد atomic فيه علامة العملية).
+  /// بيقسّم التغييرات لطلبات. كل طلب مربوط بالحساب والمحل والصلاحية اللي عملوه.
   List<Map<String, dynamic>> _buildBatches(List<SyncChange> changes, Map<String, dynamic>? settings) {
     final uid = _auth.currentUid ?? '';
     final out = <Map<String, dynamic>>[];
@@ -305,7 +486,16 @@ class SyncEngine extends ChangeNotifier {
       if (writes.isEmpty) return;
       final opId = _newOpId();
       writes.add(_markerWrite(opId, uid, paths));
-      out.add({'id': opId, 'writes': writes, 'paths': paths, 'stock': stock});
+      out.add({
+        'id': opId,
+        'uid': uid,
+        'shop': _shop,
+        'role': _currentRole,
+        'createdAt': DateTime.now().toIso8601String(),
+        'writes': writes,
+        'paths': paths,
+        'stock': stock,
+      });
       writes = <Map<String, dynamic>>[];
       paths = <String>[];
       stock = <String, double>{};
@@ -332,32 +522,87 @@ class SyncEngine extends ChangeNotifier {
     return out;
   }
 
+  bool _canPush(Map<String, dynamic> batch) {
+    if (_uid == null || _shop == null) return false;
+    final shop = batch['shop'];
+    if (shop != null && shop != _shop) return false;
+    final uid = batch['uid'];
+    if (uid != null && uid != _uid) return false;
+    if (uid == null) {
+      // طابور قديم من قبل ربط العمليات بالحساب: نستنتج صاحبها من cashierUid.
+      for (final write in _maps(batch['writes'])) {
+        final update = write['update'];
+        if (update is! Map) continue;
+        final fields = update['fields'];
+        if (fields is! Map) continue;
+        final cashier = fields['cashierUid'];
+        if (cashier is Map && cashier['stringValue'] != null && cashier['stringValue'] != _uid) {
+          return false;
+        }
+      }
+    }
+    if (!_isManager) {
+      if (batch['role'] == 'manager') return false;
+      for (final path in (batch['paths'] as List? ?? const [])) {
+        final collection = '$path'.split('/').first;
+        if (collection == 'settings' || syncCollectionByName(collection)?.managerOnly == true) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   // ---------- الرفع ----------
   Future<void> _commit(Map<String, dynamic> batch) async {
     try {
       await _auth.fsRequest('POST', ':commit', {'writes': batch['writes']});
     } on FsException catch (e) {
-      if (e.code != 'ALREADY_EXISTS') rethrow; // العملية اتنفذت قبل كده
+      if (e.code != 'ALREADY_EXISTS') rethrow;
+      // ALREADY_EXISTS ممكن تكون علامة العملية (الطلب نجح قبل كده) أو سجل
+      // بنفس الرقم. ما نعتبرهاش نجاح غير لو علامة العملية نفسها موجودة.
+      try {
+        await _auth.fsRequest('GET', '/shops/$_shop/ops/${batch['id']}');
+      } on FsException catch (check) {
+        if (check.status == 404) rethrow;
+        throw e;
+      }
     }
   }
 
-  Future<void> _push() async {
-    while (_outbox.isNotEmpty) {
-      final b = _outbox.first;
+  Future<int> _push(int generation) async {
+    var pushed = 0;
+    for (final batch in List.of(_outbox)) {
+      if (generation != _generation || !_started) break;
+      if (!_canPush(batch)) continue;
       try {
-        await _commit(b);
-        _outbox.removeAt(0);
+        await _commit(batch);
+        _outbox.removeWhere((b) => b['id'] == batch['id']);
+        pushed++;
+        _lastActivity = DateTime.now();
         _persist();
         notifyListeners();
       } on FsException catch (e) {
-        final permanent = e.status == 400 || e.status == 404 || e.code == 'PERMISSION_DENIED' || e.code == 'FAILED_PRECONDITION';
+        final permanent =
+            e.status == 400 || e.status == 404 || e.code == 'PERMISSION_DENIED' || e.code == 'FAILED_PRECONDITION';
         if (!permanent) rethrow; // نت / حصة / سيرفر: نحاول بعدين
-        _rejected.add({'id': b['id'], 'paths': b['paths'], 'error': e.code});
-        _outbox.removeAt(0);
+        // بنحتفظ بالطلب كله ورسالة السيرفر، فتقدر تعيد المحاولة بعد إصلاح السبب
+        // بدل ما العملية تضيع أو تفضل تلف في الطابور وتمنع اللي بعدها.
+        _rejected.add({
+          'id': batch['id'],
+          'paths': batch['paths'],
+          'error': e.code,
+          'status': e.status,
+          'message': e.message,
+          'batch': batch,
+          'rejectedAt': DateTime.now().toIso8601String(),
+        });
+        _outbox.removeWhere((b) => b['id'] == batch['id']);
         _persist();
         notifyListeners();
       }
     }
+    return pushed;
   }
 
   // ---------- السحب ----------
@@ -379,7 +624,7 @@ class SyncEngine extends ChangeNotifier {
     return out;
   }
 
-  Future<List<Map<String, dynamic>>> _queryOps(DateTime after, {int limit = 200}) async {
+  Future<List<Map<String, dynamic>>> _queryOps(DateTime after, {int limit = 1000}) async {
     final body = {
       'structuredQuery': {
         'from': [
@@ -429,61 +674,89 @@ class SyncEngine extends ChangeNotifier {
   void _computePending() {
     _pendingSet = {};
     _pendingStockMap = {};
-    for (final b in _outbox) {
-      for (final p in (b['paths'] as List? ?? const [])) {
+    void addBatch(Map<String, dynamic> batch) {
+      for (final p in (batch['paths'] as List? ?? const [])) {
         _pendingSet.add('$p');
       }
-      final st = b['stock'];
-      if (st is Map) {
-        st.forEach((k, v) {
+      final stock = batch['stock'];
+      if (stock is Map) {
+        stock.forEach((k, v) {
           final id = int.tryParse('$k');
-          if (id != null) _pendingStockMap[id] = (_pendingStockMap[id] ?? 0) + (v as num).toDouble();
+          if (id != null && v is num) {
+            _pendingStockMap[id] = (_pendingStockMap[id] ?? 0) + v.toDouble();
+          }
         });
       }
+    }
+
+    for (final batch in _outbox) {
+      addBatch(batch);
+    }
+    // عمليات حساب تاني على نفس الجهاز والمحل لسه معلقة: نحميها من السحب برضه.
+    for (final key in _prefs.getKeys()) {
+      if (!key.startsWith(_statePrefix) || key == _stateKey) continue;
+      try {
+        final raw = _prefs.getString(key);
+        if (raw == null) continue;
+        final m = jsonDecode(raw) as Map<String, dynamic>;
+        if (m['shop'] != _shop) continue;
+        for (final batch in _maps(m['outbox'])) {
+          addBatch(batch);
+        }
+      } catch (_) {}
     }
   }
 
   double _round3(double v) => (v * 1000).round() / 1000;
 
-  /// العملية دي طلعت من التثبيت ده؟ (حرف الجهاز بقى مرتبط بالمستخدم، فممكن أكتر من متصفح يشاركوا نفس الحرف،
-  /// فبنفرّق بهوية التثبيت. العمليات القديمة (من غير هوية) كان حرفها لجهاز واحد بس.)
-  bool _isOwnOp(String opId, Map<String, dynamic> f) {
-    final parts = opId.split('-');
-    if (parts.length >= 4 && parts[1].startsWith('i')) return parts[1] == _inst;
-    return f['device'] == _letter;
-  }
+  bool _isOwnOp(String opId, Map<String, dynamic> fields) =>
+      opId.startsWith('$_inst-') || fields['device'] == _inst;
 
-  Future<void> _pull() async {
-    final c = DateTime.tryParse(_cursor);
-    var after = c == null ? DateTime.utc(1970) : c.subtract(const Duration(seconds: 3));
-    var newest = c;
+  Future<void> _pull(int generation) async {
+    _lastPullAt = DateTime.now();
+    _forcePull = false;
+    final cursor = DateTime.tryParse(_cursor);
+    var after = cursor == null ? DateTime.utc(1970) : cursor.subtract(const Duration(seconds: 3));
+    var newest = cursor;
     final fetch = <String>{};
     final newSeen = <String>[];
     while (true) {
       final rows = await _queryOps(after);
+      if (generation != _generation || !_started) return;
       if (rows.isEmpty) break;
       DateTime? last;
       for (final doc in rows) {
         final opId = '${doc['name']}'.split('/').last;
-        final f = decodeFields((doc['fields'] as Map?) ?? const {});
-        final at = _parseTs('${f['at']}');
+        final fields = decodeFields((doc['fields'] as Map?) ?? const {});
+        final at = _parseTs('${fields['at']}');
         if (at != null && (last == null || at.isAfter(last))) last = at;
         if (_seen.contains(opId) || newSeen.contains(opId)) continue;
         newSeen.add(opId);
-        if (_isOwnOp(opId, f)) continue; // عملياتنا إحنا
-        for (final p in (f['paths'] as List? ?? const [])) {
-          fetch.add('$p');
+        if (_isOwnOp(opId, fields)) continue;
+        for (final path in (fields['paths'] as List? ?? const [])) {
+          fetch.add('$path');
         }
       }
       if (last == null) break;
       if (newest == null || last.isAfter(newest)) newest = last;
-      if (rows.length < 200) break;
+      if (rows.length < 1000) break;
       after = last;
     }
+
     if (fetch.isNotEmpty) {
       _computePending();
-      final applied = await _fetchAndApply(fetch);
-      if (applied) _afterApply();
+      final result = await _fetchAndApply(fetch);
+      if (generation != _generation || !_started) return;
+      if (result.applied) _afterApply();
+      if (!result.complete) {
+        // ما نقدّمش المؤشر ولا نعلّم العمليات كمقروءة، علشان المستند اللي
+        // فشل تطبيقه يتحاول تاني بدل ما يضيع لحد سحب كامل.
+        lastError = 'فيه بيانات من السيرفر لسه ما اتطبقتش على الجهاز، وهنحاول تاني تلقائياً';
+        _lastActivity = null; // إعادة المحاولة بعد فترة الخمول، مش كل 3 ثواني
+        _persist();
+        return;
+      }
+      _lastActivity = DateTime.now();
     }
     if (newest != null) _cursor = newest.toUtc().toIso8601String();
     _seen.addAll(newSeen);
@@ -491,80 +764,93 @@ class SyncEngine extends ChangeNotifier {
     _persist();
   }
 
-  Future<bool> _fetchAndApply(Set<String> paths) async {
+  Future<({bool applied, bool complete})> _fetchAndApply(Set<String> paths) async {
     final wanted = <String>[];
-    for (final p in paths) {
-      final parts = p.split('/');
+    for (final path in paths) {
+      final parts = path.split('/');
       if (parts.length != 2) continue;
       if (parts[0] != 'settings') {
-        final c = syncCollectionByName(parts[0]);
-        if (c == null) continue;
-        if ((c.managerOnly || c.managerRead) && !_isManager) continue;
+        final collection = syncCollectionByName(parts[0]);
+        if (collection == null) continue;
+        if ((collection.managerOnly || collection.managerRead) && !_isManager) continue;
       }
-      wanted.add(p);
+      wanted.add(path);
     }
     var applied = false;
+    var complete = true;
     for (var i = 0; i < wanted.length; i += 100) {
       final slice = wanted.sublist(i, min(i + 100, wanted.length));
-      final r = await _auth.fsRequest('POST', ':batchGet', {
-        'documents': [for (final p in slice) '$_root/shops/$_shop/$p'],
+      final response = await _auth.fsRequest('POST', ':batchGet', {
+        'documents': [for (final path in slice) '$_root/shops/$_shop/$path'],
       });
-      if (r is! List) continue;
-      for (final e in r) {
-        if (e is Map && e['found'] is Map) {
-          if (_applyDoc((e['found'] as Map).cast<String, dynamic>())) applied = true;
+      if (response is! List) {
+        complete = false;
+        continue;
+      }
+      final found = <String>{};
+      for (final entry in response) {
+        if (entry is Map && entry['found'] is Map) {
+          final doc = (entry['found'] as Map).cast<String, dynamic>();
+          final marker = '/shops/$_shop/';
+          final name = '${doc['name']}';
+          final index = name.indexOf(marker);
+          if (index >= 0) found.add(name.substring(index + marker.length));
+          final result = _applyDoc(doc);
+          if (result > 0) applied = true;
+          if (result < 0) complete = false;
         }
       }
+      if (found.length < slice.length) complete = false;
     }
-    return applied;
+    return (applied: applied, complete: complete);
   }
 
-  bool _applyDoc(Map<String, dynamic> doc) {
+  /// 1 = اتطبق، 0 = تجاهل مقصود، -1 = فشل ولازم يتحاول تاني.
+  int _applyDoc(Map<String, dynamic> doc) {
     final marker = '/shops/$_shop/';
     final name = '${doc['name']}';
-    final idx = name.indexOf(marker);
-    if (idx < 0) return false;
-    final rel = name.substring(idx + marker.length);
-    final f = decodeFields((doc['fields'] as Map?) ?? const {});
+    final index = name.indexOf(marker);
+    if (index < 0) return -1;
+    final rel = name.substring(index + marker.length);
+    final fields = decodeFields((doc['fields'] as Map?) ?? const {});
     final data = _host.data;
     if (rel == 'settings/main') {
-      applySyncSettings(data.settings, f);
+      applySyncSettings(data.settings, fields);
       _settingsJson = jsonEncode(syncSettingsJson(data.settings));
-      return true;
+      return 1;
     }
     final parts = rel.split('/');
-    if (parts.length != 2) return false;
-    final c = syncCollectionByName(parts[0]);
+    if (parts.length != 2) return -1;
+    final collection = syncCollectionByName(parts[0]);
     final id = int.tryParse(parts[1]);
-    if (c == null || id == null) return false;
-    final deleted = f['deleted'] == true;
-    f.remove('deleted');
-    f.remove('updatedAt');
-    f.remove('cashierUid');
+    if (collection == null || id == null) return -1;
+    final deleted = fields['deleted'] == true;
+    fields.remove('deleted');
+    fields.remove('updatedAt');
+    fields.remove('cashierUid');
     final pending = _pendingSet.contains(rel);
     try {
       if (deleted) {
-        if (pending || c.appendOnly) return false;
-        c.remove(data, id);
-        return true;
+        if (pending || collection.appendOnly) return 0;
+        collection.remove(data, id);
+        return 1;
       }
-      if (c.name == 'products') {
-        // المخزون على السيرفر + اللي لسه مترفعش من عندنا
-        final stock = _round3(((f['stock'] as num?)?.toDouble() ?? 0) + (_pendingStockMap[id] ?? 0));
-        f['stock'] = stock;
+      if (collection.name == 'products') {
+        final stock = _round3(((fields['stock'] as num?)?.toDouble() ?? 0) + (_pendingStockMap[id] ?? 0));
+        fields['stock'] = stock;
         if (pending) {
           final i = data.products.indexWhere((p) => p.id == id);
-          if (i < 0) return false;
+          if (i < 0) return -1;
           data.products[i] = data.products[i].copyWith(stock: stock);
-          return true;
+          return 1;
         }
       } else if (pending) {
-        return false; // تعديلنا المحلي لسه مترفعش، يكسب
+        return 0; // تعديلنا المحلي لسه مترفعش، يكسب
       }
-      c.upsert(data, f);
-      return true;
+      collection.upsert(data, fields);
+      return 1;
     } catch (_) {
-      return false;
+      return -1;
     }
   }
 
@@ -585,191 +871,90 @@ class SyncEngine extends ChangeNotifier {
 
   void _afterApply() {
     _sortAll();
-    _recoverCounters();
-    _shadow.snapshot(_host.data, isManager: _isManager);
+    _snapshot();
     _host.remoteApplied();
   }
 
-  /// نضمن إن عدّادات الأرقام عندنا أكبر من أي رقم طلّعه الجهاز ده قبل كده (مهم بعد إعادة التثبيت).
-  void _recoverCounters() {
-    final no = deviceNo;
-    if (no == 0) return;
-    final d = _host.data;
-    var maxId = idBase(no);
-    var maxInv = invoiceStart(no) - 1;
-    for (final c in syncCollections) {
-      if (c.name == 'sales') continue;
-      for (final e in c.entities(d)) {
-        final v = c.idOf(e);
-        if (deviceNoOfId(v) == no && v > maxId) maxId = v;
-      }
-    }
-    for (final s in d.sales) {
-      if (deviceNoOfInvoice(s.number) == no && s.number > maxInv) maxInv = s.number;
-    }
-    if (d.nextId <= maxId) d.nextId = maxId + 1;
-    if (d.nextInvoice <= maxInv) d.nextInvoice = maxInv + 1;
-  }
-
   // ---------- الإعداد الأول ----------
-  /// الحروف اللي اتسجّلت لأجهزة المحل.
-  Future<List<String>> usedLetters() async {
-    final shop = await _auth.syncShopId();
-    final r = await _auth.fsRequest('GET', '/shops/$shop/devices?pageSize=50');
-    final out = <String>[];
-    if (r is Map) {
-      for (final doc in (r['documents'] as List? ?? const [])) {
-        out.add('${(doc as Map)['name']}'.split('/').last);
-      }
+  Future<void> _maybeAutoSetup() async {
+    if (_conflict) return;
+    final now = DateTime.now();
+    final active = _lastActivity != null && now.difference(_lastActivity!) < _activeWindow;
+    final retryEvery = active ? _pollEvery : _idlePollEvery;
+    if (!_forcePull && _lastSetupTry != null && now.difference(_lastSetupTry!) < retryEvery) {
+      return;
     }
-    out.sort();
-    return out;
+    _lastSetupTry = now;
+    _forcePull = false;
+    await _autoSetup();
   }
 
-  Future<void> _claim(String shop, String letter, String uid, bool reclaim) async {
-    final write = {
-      'update': {
-        'name': '$_root/shops/$shop/devices/$letter',
-        'fields': {
-          'uid': {'stringValue': uid},
-        },
-      },
-      'updateTransforms': [
-        {'fieldPath': 'at', 'setToServerValue': 'REQUEST_TIME'},
-      ],
-      'currentDocument': {'exists': false},
-    };
-    try {
-      await _auth.fsRequest('POST', ':commit', {
-        'writes': [write],
-      });
-    } on FsException catch (e) {
-      if (e.code != 'ALREADY_EXISTS') rethrow;
-      if (!reclaim) throw PosException('الحرف $letter مستخدم لجهاز تاني. اختار حرف غيره');
-      final r = await _auth.fsRequest('GET', '/shops/$shop/devices/$letter');
-      final f = decodeFields(((r as Map)['fields'] as Map?) ?? const {});
-      if (f['uid'] != uid) throw PosException('الحرف $letter متسجّل بحساب تاني');
-    }
-  }
-
-  /// الإعداد التلقائي: بيشتغل لوحده بعد تسجيل الدخول لحد ما يخلص (ويتعاد لو مفيش نت).
-  /// - السيرفر فاضي والمستخدم مدير: بيرفع بيانات الجهاز.
-  /// - السيرفر فاضي والمستخدم موظف: بيستنى المدير.
-  /// - السيرفر فيه بيانات والجهاز مفيهوش عمليات: بيسحب البيانات.
-  /// - السيرفر فيه بيانات والجهاز فيه عمليات: بيسأل المستخدم (مرة واحدة).
+  /// الإعداد التلقائي بعد تسجيل الدخول:
+  /// - السيرفر فاضي والمدير داخل: يرفع بيانات الجهاز.
+  /// - السيرفر فاضي والموظف داخل: يستنى المدير.
+  /// - السيرفر فيه بيانات والجهاز فاضي: يسحب نفس البيانات فوراً.
+  /// - الاتنين فيهم شغل مستقل: يسأل المستخدم مرة واحدة بدل ما يضيّع بيانات.
   Future<void> _autoSetup() async {
-    if (_busy || _conflict) return;
-    _busy = true;
-    lastError = null;
-    notifyListeners();
-    try {
-      final shop = await _auth.syncShopId();
-      _shop = shop;
-      final hasData = await _newestOp(shop) != null;
-      final d = _host.data;
-      final hasLocalWork = d.sales.isNotEmpty ||
-          d.payments.isNotEmpty ||
-          d.debtAdds.isNotEmpty ||
-          d.supplierDebtAdds.isNotEmpty ||
-          d.expenses.isNotEmpty ||
-          d.purchases.isNotEmpty ||
-          d.returns.isNotEmpty;
-      if (!hasData && !_isManager) {
-        _waiting = true;
-        return;
-      }
-      if (hasData && hasLocalWork) {
-        _conflict = true;
-        return;
-      }
-      _waiting = false;
-      await _runSetup(shop, upload: !hasData);
-    } on FsException catch (e) {
-      lastError = _explain(e);
-    } on PosException catch (e) {
-      lastError = e.message;
-    } catch (_) {
-      lastError = 'تعذّر الإعداد التلقائي للمزامنة';
-    } finally {
-      _busy = false;
-      notifyListeners();
+    final shop = _shop;
+    if (shop == null) return;
+    final hasData = await _newestOp(shop) != null;
+    final d = _host.data;
+    final hasLocalWork = d.products.isNotEmpty ||
+        d.customers.isNotEmpty ||
+        d.suppliers.isNotEmpty ||
+        d.sales.isNotEmpty ||
+        d.payments.isNotEmpty ||
+        d.debtAdds.isNotEmpty ||
+        d.supplierPayments.isNotEmpty ||
+        d.supplierDebtAdds.isNotEmpty ||
+        d.expenses.isNotEmpty ||
+        d.purchases.isNotEmpty ||
+        d.returns.isNotEmpty ||
+        d.shifts.isNotEmpty ||
+        jsonEncode(syncSettingsJson(d.settings)) != jsonEncode(syncSettingsJson(AppSettings()));
+    if (!hasData && !_isManager) {
+      _waiting = true;
+      return;
     }
+    if (hasData && hasLocalWork) {
+      _conflict = true;
+      return;
+    }
+    _waiting = false;
+    await _runSetup(shop, upload: !hasData);
+    lastOk = DateTime.now();
   }
 
-  /// الحرف المحجوز قبل كده للمستخدم ده (لو ليه أكتر من حرف بنرجّع الأقل).
-  Future<String?> _ownLetter(String shop, String uid) async {
-    if (uid.isEmpty) return null;
-    final r = await _auth.fsRequest('GET', '/shops/$shop/devices?pageSize=50');
-    String? best;
-    if (r is Map) {
-      for (final doc in (r['documents'] as List? ?? const [])) {
-        final m = doc as Map;
-        final f = decodeFields((m['fields'] as Map?) ?? const {});
-        if (f['uid'] != uid) continue;
-        final l = '${m['name']}'.split('/').last;
-        if (best == null || l.compareTo(best) < 0) best = l;
-      }
-    }
-    return best;
-  }
-
-  /// بيرجّع حرف المستخدم لو كان حاجزه قبل كده (من أي متصفح)، وإلا بيحجز حرف جديد فاضي (A، B، C...).
-  Future<String> _claimFree(String shop, String uid) async {
-    final mine = await _ownLetter(shop, uid);
-    if (mine != null) return mine;
-    final used = await usedLetters();
-    for (final l in deviceLetters.split('')) {
-      if (used.contains(l)) continue;
-      try {
-        await _claim(shop, l, uid, false);
-        return l;
-      } on PosException {
-        continue; // اتاخد في نفس اللحظة
-      }
-    }
-    throw PosException('كل حروف الأجهزة (A إلى Z) مستخدمة');
-  }
-
-  Future<void> _runSetup(String shop, {required bool upload}) async {
-    final uid = _auth.currentUid ?? '';
-    try {
-      _letter = await _claimFree(shop, uid);
-      _inst = _instId; // يتولّد ويتحفظ مع حالة المزامنة
+  Future<void> _runSetup(
+    String shop, {
+    required bool upload,
+    bool discardPending = false,
+  }) async {
+    _waiting = false;
+    if (discardPending) {
       _outbox = [];
       _rejected = [];
       _seen = [];
-      if (upload) {
-        _recoverCounters();
-        final tmp = SyncShadow();
-        final d = _host.data;
-        var batches = _buildBatches(tmp.capture(d, isManager: true), syncSettingsJson(d.settings));
-        for (final b in batches) {
-          await _commit(b);
-        }
-        // اللي اتغيّر أثناء الرفع
-        final more = tmp.capture(d, isManager: true);
-        if (more.isNotEmpty) {
-          batches = _buildBatches(more, null);
-          for (final b in batches) {
-            await _commit(b);
-          }
-        }
-        _cursor = '';
-      } else {
-        await _adoptAll(shop);
-      }
-      _ready = true;
-      _persist();
-      _host.remoteApplied();
-    } catch (_) {
-      _letter = null;
-      _ready = false;
-      rethrow;
     }
-    final d = _host.data;
-    _shadow.snapshot(d, isManager: _isManager);
-    _settingsJson = jsonEncode(syncSettingsJson(d.settings));
-    unawaited(Future<void>.delayed(const Duration(milliseconds: 200), syncNow));
+    if (upload) {
+      final tmp = SyncShadow();
+      final d = _host.data;
+      _outbox = _buildBatches(tmp.capture(d, isManager: true), syncSettingsJson(d.settings));
+      _ready = true;
+      _role = _currentRole;
+      _snapshot();
+      _persist(merge: false);
+      await _push(_generation);
+      await _pull(_generation);
+    } else {
+      await _adoptAll(shop);
+      _ready = true;
+      _role = _currentRole;
+      _persist();
+      await _push(_generation);
+      await _pull(_generation);
+    }
+    _host.remoteApplied();
   }
 
   /// حل التعارض: نسخة احتياطية تلقائية من بيانات الجهاز، وبعدها سحب بيانات السيرفر.
@@ -779,72 +964,73 @@ class SyncEngine extends ChangeNotifier {
     notifyListeners();
     try {
       await _prefs.setString(_backupKey, jsonEncode(_host.data.toJson()));
-      final shop = await _auth.syncShopId();
-      _shop = shop;
-      await _runSetup(shop, upload: false);
+      if (!await _prepareIdentity()) throw PosException('سجّل دخول الأول');
+      await _runSetup(_shop!, upload: false, discardPending: true);
       _conflict = false;
       lastError = null;
+      lastOk = DateTime.now();
     } finally {
       _busy = false;
       notifyListeners();
     }
   }
 
-  /// بيستبدل بيانات الجهاز ببيانات السيرفر بالكامل (لو فشل التحميل البيانات المحلية بتفضل زي ما هي).
+  /// بيستبدل بيانات الجهاز ببيانات السيرفر المسموحة لصلاحية الحساب الحالي.
   Future<void> _adoptAll(String shop) async {
     final newest = await _newestOp(shop);
     final loaded = <SyncCollection, List<Map<String, dynamic>>>{};
-    for (final c in syncCollections) {
-      if ((c.managerOnly || c.managerRead) && !_isManager) continue;
-      loaded[c] = await _listAll(shop, c.name);
+    for (final collection in syncCollections) {
+      if ((collection.managerOnly || collection.managerRead) && !_isManager) continue;
+      loaded[collection] = await _listAll(shop, collection.name);
     }
     Map<String, dynamic>? settings;
     try {
-      final r = await _auth.fsRequest('GET', '/shops/$shop/settings/main');
-      settings = decodeFields(((r as Map)['fields'] as Map?) ?? const {});
+      final response = await _auth.fsRequest('GET', '/shops/$shop/settings/main');
+      settings = decodeFields(((response as Map)['fields'] as Map?) ?? const {});
     } on FsException catch (e) {
       if (e.status != 404) rethrow;
     }
     final d = _host.data;
-    for (final e in loaded.entries) {
-      e.key.clear(d);
-      for (final j in e.value) {
+    // نمسح الكل الأول، فلو الصلاحية نزلت من مدير لموظف بيانات المدير ما تفضلش محلياً.
+    for (final collection in syncCollections) {
+      collection.clear(d);
+    }
+    for (final entry in loaded.entries) {
+      for (final json in entry.value) {
         try {
-          e.key.upsert(d, j);
+          entry.key.upsert(d, json);
         } catch (_) {
-          // مستند تالف: نتجاهله
+          // مستند تالف: نتجاهله بدل ما نوقف سحب باقي البيانات
         }
       }
     }
     if (settings != null) applySyncSettings(d.settings, settings);
     _cursor = newest == null ? '' : newest.toUtc().toIso8601String();
     _sortAll();
-    _recoverCounters();
-    _shadow.snapshot(d, isManager: _isManager);
-    _settingsJson = jsonEncode(syncSettingsJson(d.settings));
+    _snapshot();
   }
 
-  Future<List<Map<String, dynamic>>> _listAll(String shop, String coll) async {
+  Future<List<Map<String, dynamic>>> _listAll(String shop, String collection) async {
     final out = <Map<String, dynamic>>[];
     String? token;
     do {
-      final q = token == null ? 'pageSize=300' : 'pageSize=300&pageToken=${Uri.encodeQueryComponent(token)}';
-      final r = await _auth.fsRequest('GET', '/shops/$shop/$coll?$q');
-      if (r is! Map) break;
-      for (final doc in (r['documents'] as List? ?? const [])) {
-        final f = decodeFields(((doc as Map)['fields'] as Map?) ?? const {});
-        if (f['deleted'] == true) continue;
-        f.remove('deleted');
-        f.remove('updatedAt');
-        f.remove('cashierUid');
-        out.add(f);
+      final query = token == null ? 'pageSize=300' : 'pageSize=300&pageToken=${Uri.encodeQueryComponent(token)}';
+      final response = await _auth.fsRequest('GET', '/shops/$shop/$collection?$query');
+      if (response is! Map) break;
+      for (final doc in (response['documents'] as List? ?? const [])) {
+        final fields = decodeFields(((doc as Map)['fields'] as Map?) ?? const {});
+        if (fields['deleted'] == true) continue;
+        fields.remove('deleted');
+        fields.remove('updatedAt');
+        fields.remove('cashierUid');
+        out.add(fields);
       }
-      token = r['nextPageToken'] as String?;
+      token = response['nextPageToken'] as String?;
     } while (token != null);
     return out;
   }
 
-  /// إصلاح: سحب كل البيانات من السيرفر وتجاهل أي عمليات معلّقة أو مرفوضة على الجهاز ده.
+  /// إصلاح: سحب كل البيانات من السيرفر وتجاهل العمليات المعلقة أو المرفوضة على الجهاز ده.
   Future<void> resyncFromServer() async {
     if (!enabled) return;
     if (_busy) throw PosException('المزامنة شغالة، استنى لحظة');
@@ -855,7 +1041,7 @@ class SyncEngine extends ChangeNotifier {
       _outbox = [];
       _rejected = [];
       _seen = [];
-      _persist();
+      _persist(merge: false);
       _host.remoteApplied();
       lastOk = DateTime.now();
       lastError = null;
@@ -865,9 +1051,23 @@ class SyncEngine extends ChangeNotifier {
     }
   }
 
+  void retryRejected() {
+    if (_rejected.isEmpty) return;
+    final batches = <Map<String, dynamic>>[];
+    for (final rejected in _rejected) {
+      final batch = rejected['batch'];
+      if (batch is Map) batches.add(batch.cast<String, dynamic>());
+    }
+    _outbox.addAll(batches);
+    _rejected = [];
+    _persist(merge: false);
+    notifyListeners();
+    unawaited(syncNow(forcePull: true));
+  }
+
   void clearRejected() {
     _rejected = [];
-    _persist();
+    _persist(merge: false);
     notifyListeners();
   }
 
@@ -884,6 +1084,7 @@ class SyncEngine extends ChangeNotifier {
       return out;
     }
     ok('داخل بحساب: ${_host.user?.username ?? ''} (${_host.user?.role ?? ''})');
+    info('نفس الحساب يقدر يفتح على أي عدد أجهزة ومتصفحات وتبويبات، من غير حروف أجهزة');
 
     String shop;
     try {
@@ -894,53 +1095,52 @@ class SyncEngine extends ChangeNotifier {
       return out;
     }
 
-    // 1) صف الحساب على السيرفر دلوقتي
     try {
-      final r = await _auth.fsRequest('GET', '/users/$uid');
-      final f = decodeFields(((r as Map)['fields'] as Map?) ?? const {});
-      if ('${f['shopId']}' != shop) {
-        bad('كود المحل على السيرفر (${f['shopId']}) غير المحفوظ على الجهاز. اعمل تسجيل خروج ودخول');
+      final response = await _auth.fsRequest('GET', '/users/$uid');
+      final fields = decodeFields(((response as Map)['fields'] as Map?) ?? const {});
+      if ('${fields['shopId']}' != shop) {
+        bad('كود المحل على السيرفر (${fields['shopId']}) غير المحفوظ على الجهاز. اعمل تسجيل خروج ودخول');
       } else {
         ok('الحساب موجود في Firestore ومربوط بنفس المحل');
       }
-      if (f['active'] != true) bad('الحساب موقوف (active مش true)');
-      info('الصلاحية على السيرفر: ${f['role']}');
+      if (fields['active'] != true) bad('الحساب موقوف (active مش true)');
+      info('الصلاحية على السيرفر: ${fields['role']}');
     } on FsException catch (e) {
       if (e.offline) {
         bad('مفيش اتصال بالنت');
-        return out;
-      }
-      if (e.status == 404) {
+      } else if (e.status == 404) {
         bad('مفيش صف للحساب ده في مجموعة users (رقمه $uid)');
       } else if (e.code == 'PERMISSION_DENIED') {
         bad('القواعد رافضة القراءة. انشر firebase/firestore.rules من Firestore > Rules');
       } else {
-        bad('خطأ من السيرفر: ${e.code}');
+        bad('خطأ من السيرفر: ${e.code} ${e.message}');
       }
       return out;
     }
 
-    // 2) قراءة بيانات المحل
     try {
-      final letters = await usedLetters();
+      final newest = await _newestOp(shop);
       ok('القواعد بتسمح بقراءة بيانات المحل');
-      info(letters.isEmpty ? 'مفيش أجهزة مسجّلة لسه' : 'الأجهزة المسجّلة: ${letters.join(' ، ')}');
+      if (newest == null) {
+        info('السيرفر لسه فاضي. أول مدير يفتح التطبيق هيرفع بياناته');
+      } else {
+        ok('السيرفر فيه بيانات. آخر عملية: ${newest.toLocal()}');
+      }
     } on FsException catch (e) {
       if (e.code == 'PERMISSION_DENIED') {
-        bad('القواعد مش بتسمح بقراءة shops/$shop. غالباً قواعد Firestore القديمة لسه منشورة، انشر firestore.rules الجديدة');
-        return out;
+        bad('القواعد مش بتسمح بقراءة shops/$shop. غالباً قواعد Firestore القديمة لسه منشورة');
+      } else {
+        bad('تعذّرت قراءة بيانات المحل: ${e.code} ${e.message}');
       }
-      bad('تعذّرت قراءة بيانات المحل: ${e.code}');
       return out;
     }
 
-    // 3) مستخدمين نفس المحل (للمدير)
     if (_isManager) {
       try {
         final users = await _auth.listUsers();
         ok('المستخدمين المربوطين بالمحل ده: ${users.length}');
-        for (final u in users) {
-          out.add('     - ${u['username']} (${u['role']})${u['active'] == true ? '' : ' [موقوف]'}');
+        for (final user in users) {
+          out.add('     - ${user['username']} (${user['role']})${user['active'] == true ? '' : ' [موقوف]'}');
         }
         info('أي مستخدم مش ظاهر هنا shopId بتاعه مختلف. صلّحه من Firestore > users');
       } catch (_) {
@@ -948,37 +1148,28 @@ class SyncEngine extends ChangeNotifier {
       }
     }
 
-    // 4) بيانات السيرفر
-    try {
-      final newest = await _newestOp(shop);
-      if (newest == null) {
-        info('السيرفر لسه فاضي. محدش رفع بيانات (فعّل المزامنة من الجهاز الأساسي)');
-      } else {
-        ok('السيرفر فيه بيانات. آخر عملية: ${newest.toLocal()}');
-      }
-    } on FsException catch (e) {
-      bad('تعذّر فحص بيانات السيرفر: ${e.code}');
-    }
-
-    // 5) حالة المزامنة على الجهاز
     if (!enabled) {
       if (_conflict) {
-        bad('الجهاز فيه فواتير مش على السيرفر والسيرفر فيه بيانات. محتاج قرارك (حل التعارض)');
+        bad('الجهاز فيه عمليات مش على السيرفر والسيرفر فيه بيانات. محتاج قرارك (حل التعارض)');
       } else if (_waiting) {
         info('في انتظار المدير يشغّل أول جهاز');
       } else {
         info('المزامنة لسه بتتجهز تلقائياً. اضغط "مزامنة الآن" لو النت شغال');
       }
     } else {
-      ok('المزامنة مفعّلة. حرف الجهاز: $letter');
-      info('عمليات مستنية الرفع: $pending | مرفوضة: $rejectedCount');
+      ok('المزامنة مفعّلة للحساب والمحل الحاليين');
+      info('عمليات مستنية الرفع: $pending | معلقة لحساب/صلاحية تانية: $heldCount | مرفوضة: $rejectedCount');
+      final rejected = lastRejected;
+      if (rejected != null) {
+        bad('آخر عملية مرفوضة: ${rejected['error']} ${rejected['message'] ?? ''} | ${rejected['paths']}');
+      }
       if (lastError != null) bad(lastError!);
     }
     return out;
   }
 
-  /// مسح كل بيانات المحل من السيرفر (للمدير بس): الأصناف والفواتير والعملاء... وعلامات العمليات.
-  /// الإعدادات وحروف الأجهزة بتفضل. الأجهزة التانية لازم تعمل \"سحب كل البيانات من السيرفر\".
+  /// مسح كل بيانات المحل من السيرفر (للمدير بس). الإعدادات بتفضل.
+  /// الأجهزة التانية لازم تعمل "سحب كل البيانات من السيرفر" بعد المسح.
   Future<void> wipeServer() async {
     if (!enabled) return;
     if (!_isManager) throw PosException('المدير بس يقدر يمسح كل البيانات');
@@ -1000,16 +1191,16 @@ class SyncEngine extends ChangeNotifier {
     }
   }
 
-  Future<void> _deleteAllDocs(String shop, String coll) async {
+  Future<void> _deleteAllDocs(String shop, String collection) async {
     while (true) {
-      final r = await _auth.fsRequest('GET', '/shops/$shop/$coll?pageSize=300&mask.fieldPaths=deleted');
-      final docs = (r is Map ? r['documents'] as List? : null) ?? const [];
+      final response = await _auth.fsRequest('GET', '/shops/$shop/$collection?pageSize=300&mask.fieldPaths=deleted');
+      final docs = (response is Map ? response['documents'] as List? : null) ?? const [];
       if (docs.isEmpty) return;
-      final names = [for (final d in docs) (d as Map)['name'] as String];
+      final names = [for (final doc in docs) (doc as Map)['name'] as String];
       for (var i = 0; i < names.length; i += 200) {
         await _auth.fsRequest('POST', ':commit', {
           'writes': [
-            for (final n in names.skip(i).take(200)) {'delete': n},
+            for (final name in names.skip(i).take(200)) {'delete': name},
           ],
         });
       }
@@ -1022,23 +1213,22 @@ class SyncEngine extends ChangeNotifier {
     _rejected = [];
     _seen = [];
     _cursor = '';
-    _recoverCounters();
-    _shadow.snapshot(_host.data, isManager: _isManager);
-    _persist();
+    _snapshot();
+    _persist(merge: false);
     notifyListeners();
   }
 
-  /// إلغاء المزامنة على الجهاز ده (البيانات المحلية بتفضل). الطابور اللي لسه مترفعش بيتمسح.
+  /// إلغاء المزامنة للحساب والمحل الحاليين على الجهاز ده.
   void disable() {
     stop();
     _ready = false;
-    _letter = null;
     _outbox = [];
     _rejected = [];
     _seen = [];
     _cursor = '';
+    _shadowReady = false;
     lastError = null;
-    _persist();
+    _persist(merge: false);
     notifyListeners();
   }
 }

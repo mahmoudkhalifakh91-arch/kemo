@@ -208,13 +208,8 @@ class AuthService {
   }
 
   Future<String> _shopId() async {
-    final raw = _prefs.getString(_profileKey);
-    if (raw != null) {
-      try {
-        final s = (jsonDecode(raw) as Map<String, dynamic>)['shopId'];
-        if (s is String && s.isNotEmpty) return s;
-      } catch (_) {}
-    }
+    final cached = cachedShopId;
+    if (cached != null) return cached;
     final p = await _fetchProfile();
     final s = p?['shopId'];
     if (s is String && s.isNotEmpty) return s;
@@ -223,6 +218,31 @@ class AuthService {
 
   /// معرّف المستخدم الحالي على السيرفر.
   String? get currentUid => _session?.uid;
+
+  Map<String, dynamic>? get _cachedProfile {
+    final raw = _prefs.getString(_profileKey);
+    if (raw == null) return null;
+    try {
+      final profile = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      final uid = profile['uid'];
+      if (uid != null && _session != null && uid != _session!.uid) return null;
+      return profile;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// المحل المحفوظ من آخر دخول، من غير ما نكلم السيرفر.
+  String? get cachedShopId {
+    final shop = _cachedProfile?['shopId'];
+    return shop is String && shop.isNotEmpty ? shop : null;
+  }
+
+  /// الصلاحية المحفوظة من آخر دخول: manager / employee.
+  String? get cachedRole {
+    final role = _cachedProfile?['role'];
+    return role is String && role.isNotEmpty ? role : null;
+  }
 
   /// معرّف المحل (بتستخدمه المزامنة).
   Future<String> syncShopId() => _shopId();

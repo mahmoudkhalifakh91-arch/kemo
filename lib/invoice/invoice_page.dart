@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';
-import '../core/device_ids.dart';
+import '../core/global_ids.dart';
 
 /// إيصال بعرض 80mm — تصميم فاتورة البيع: اسم الشركة، جدول بحدود سودا،
 /// وملخص الإجماليات (الخصم / ديون سابقة / المدفوع / المتبقي على العميل).

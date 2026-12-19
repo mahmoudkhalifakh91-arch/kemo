@@ -80,13 +80,12 @@ void main() {
   test('previewSale: معاينة من غير ما يتغيّر مخزون ولا رقم فاتورة ولا عملاء', () {
     final d = PosData.sample();
     final stock = d.product(1)!.stock;
-    final next = d.nextInvoice;
     final customers = d.customers.length;
     final draft = d.previewSale([unitLine(d, 1, 3)], customerName: 'جديد', paid: 100);
-    expect(draft.number, next);
+    expect(draft.number, greaterThanOrEqualTo(1000000000000000));
     expect(draft.due, 140);
     expect(d.product(1)!.stock, stock);
-    expect(d.nextInvoice, next);
+    expect(d.previewInvoiceNumber, draft.number);
     expect(d.sales, isEmpty);
     expect(d.customers.length, customers);
     expect(() => d.previewSale([unitLine(d, 1, 3)], paid: 100), throwsA(isA<PosException>())); // أجل من غير عميل

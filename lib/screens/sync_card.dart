@@ -52,6 +52,12 @@ class SyncCard extends StatelessWidget {
                       icon: const Icon(Icons.cloud_download),
                       label: const Text('سحب كل البيانات من السيرفر'),
                     ),
+                  if (sync.rejectedCount > 0)
+                    OutlinedButton.icon(
+                      onPressed: sync.busy ? null : sync.retryRejected,
+                      icon: const Icon(Icons.replay),
+                      label: const Text('إعادة محاولة المرفوضة'),
+                    ),
                   if (sync.conflict)
                     FilledButton.icon(
                       onPressed: () => showConflictDialog(context, store),
@@ -101,10 +107,11 @@ class SyncCard extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         if (sync.enabled) ...[
-          Text('حرف الجهاز: ${sync.letter}  (فواتير الجهاز ده بتبدأ بـ ${sync.letter}-)'),
+          const Text('نفس الحساب يفتح على أي عدد أجهزة ومتصفحات وتبويبات، من غير حروف أجهزة.'),
           if (sync.shopId != null) SelectableText('كود المحل: ${sync.shopId}'),
           Text('آخر مزامنة ناجحة: ${ok == null ? 'لسه' : arDateTime(ok)}'),
           Text('عمليات مستنية الرفع: ${sync.pending}'),
+          if (sync.heldCount > 0) Text('عمليات معلقة لحساب أو صلاحية تانية: ${sync.heldCount}'),
         ],
         if (sync.waiting)
           const Text('السيرفر لسه فاضي. أول ما المدير يفتح التطبيق على جهازه، المزامنة هتبدأ هنا لوحدها.'),
@@ -118,8 +125,11 @@ class SyncCard extends StatelessWidget {
         if (sync.rejectedCount > 0)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              'السيرفر رفض ${sync.rejectedCount} عملية (غالباً صلاحيات). اسحب البيانات من السيرفر علشان الأرقام تتظبط.',
+            child: SelectableText(
+              'السيرفر رفض ${sync.rejectedCount} عملية، وهي محفوظة ومش ضايعة. '
+              'آخر سبب: ${sync.lastRejected?['error'] ?? ''} ${sync.lastRejected?['message'] ?? ''}\n'
+              'المسارات: ${sync.lastRejected?['paths'] ?? ''}\n'
+              'صلّح السبب وبعدين اضغط "إعادة محاولة المرفوضة"، أو اعمل فحص الإعدادات.',
               style: const TextStyle(color: Colors.red, height: 1.6),
             ),
           ),
@@ -217,7 +227,7 @@ Future<void> showSyncStatusDialog(BuildContext context, PosStore store) async {
   if (sync.conflict) {
     text = 'الجهاز ده محتاج قرارك قبل ما المزامنة تبدأ.';
   } else if (sync.enabled) {
-    text = 'المزامنة شغالة تلقائياً. حرف الجهاز: ${sync.letter}\nعمليات مستنية الرفع: ${sync.pending}\n${sync.lastError ?? 'مفيش أخطاء'}';
+    text = 'المزامنة شغالة تلقائياً على أي عدد أجهزة ومتصفحات بنفس الحساب.\nعمليات مستنية الرفع: ${sync.pending}\nعمليات مرفوضة محفوظة: ${sync.rejectedCount}\n${sync.lastError ?? 'مفيش أخطاء'}';
   } else if (sync.waiting) {
     text = 'في انتظار المدير يشغّل أول جهاز.';
   } else {

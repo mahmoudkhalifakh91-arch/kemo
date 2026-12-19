@@ -55,11 +55,85 @@ Future<bool> confirm(BuildContext context, String message) async =>
     ) ??
     false;
 
+/// حقل أرقام بيحدد قيمته كلها أول ما يتضغط عليه أو ياخد التركيز، فالكتابة أو
+/// المسح يستبدل الرقم القديم علطول من غير ما المستخدم يحرّك المؤشر لآخر الرقم.
+class NumberTextField extends StatefulWidget {
+  const NumberTextField({
+    super.key,
+    required this.controller,
+    this.decoration,
+    this.onChanged,
+    this.onSubmitted,
+    this.style,
+    this.autofocus = false,
+    this.decimal = true,
+    this.textInputAction,
+  });
+
+  final TextEditingController controller;
+  final InputDecoration? decoration;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final TextStyle? style;
+  final bool autofocus;
+  final bool decimal;
+  final TextInputAction? textInputAction;
+
+  @override
+  State<NumberTextField> createState() => _NumberTextFieldState();
+}
+
+class _NumberTextFieldState extends State<NumberTextField> {
+  final _focusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(_onFocusChanged);
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_onFocusChanged);
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChanged() {
+    if (_focusNode.hasFocus) _selectAll();
+  }
+
+  void _selectAll() {
+    // بعد ما Flutter يحط المؤشر مكان الضغطة، نرجّع التحديد للرقم كله.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_focusNode.hasFocus) return;
+      final text = widget.controller.text;
+      if (text.isEmpty) return;
+      widget.controller.selection = TextSelection(baseOffset: 0, extentOffset: text.length);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+        controller: widget.controller,
+        focusNode: _focusNode,
+        autofocus: widget.autofocus,
+        keyboardType: TextInputType.numberWithOptions(decimal: widget.decimal),
+        textInputAction: widget.textInputAction,
+        onTap: _selectAll,
+        onChanged: widget.onChanged,
+        onSubmitted: widget.onSubmitted,
+        style: widget.style,
+        decoration: widget.decoration,
+      );
+}
+
 Widget field(
   TextEditingController c,
   String label, {
   bool number = false,
   bool password = false,
+  bool autofocus = false,
   ValueChanged<String>? onSubmitted,
   ValueChanged<String>? onChanged,
   Widget? suffix,
@@ -67,14 +141,22 @@ Widget field(
 }) =>
     Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
-      child: TextField(
-        controller: c,
-        obscureText: password,
-        onSubmitted: onSubmitted,
-        onChanged: onChanged,
-        keyboardType: number ? const TextInputType.numberWithOptions(decimal: true) : null,
-        decoration: InputDecoration(labelText: label, hintText: hint, suffixIcon: suffix),
-      ),
+      child: number
+          ? NumberTextField(
+              controller: c,
+              autofocus: autofocus,
+              onSubmitted: onSubmitted,
+              onChanged: onChanged,
+              decoration: InputDecoration(labelText: label, hintText: hint, suffixIcon: suffix),
+            )
+          : TextField(
+              controller: c,
+              obscureText: password,
+              autofocus: autofocus,
+              onSubmitted: onSubmitted,
+              onChanged: onChanged,
+              decoration: InputDecoration(labelText: label, hintText: hint, suffixIcon: suffix),
+            ),
     );
 
 Widget dropdown<T>({

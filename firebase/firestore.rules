@@ -55,7 +55,7 @@ service cloud.firestore {
     }
 
     // ===================== بيانات المحل =====================
-    // كل حاجة تحت shops/{shopId}. الحذف العادي علامة deleted، والحذف الحقيقي للمدير بس (زر "مسح كل البيانات"). الإعدادات وحروف الأجهزة مبتتحذفش.
+    // كل حاجة تحت shops/{shopId}. الحذف العادي علامة deleted، والحذف الحقيقي للمدير بس (زر "مسح كل البيانات"). الإعدادات مبتتحذفش.
     match /shops/{shopId} {
 
       // الأصناف: الكل يقرا. المدير يعدّل أي حاجة، والموظف يعدّل المخزون بس (بيع/مرتجع).
@@ -92,13 +92,22 @@ service cloud.firestore {
                       && request.resource.data.items.size() <= 200
                       && request.resource.data.get('editOpen', false) == false;
         // المدير يعدّل أي حاجة. الموظف يعدّل بس لو المدير فاتح تعديل الفاتورة دي،
-        // وفي الحقول المسموحة بس، ولازم يقفل editOpen في نفس الحفظ.
+        // ولازم يقفل editOpen في نفس الحفظ. التعديل من شبكة المنتجات والسلة،
+        // فمسموح يغيّر البنود والعميل والخصم والمدفوع وطريقة الدفع والملاحظة بس،
+        // وممنوع يغيّر رقم الفاتورة أو تاريخها أو الكاشير الأصلي.
         allow update: if managerOf(shopId)
                       || (inShop(shopId)
                           && resource.data.get('editOpen', false) == true
                           && request.resource.data.get('editOpen', false) == false
-                          && request.resource.data.diff(resource.data).affectedKeys()
-                               .hasOnly(['items', 'discount', 'paidAmount', 'editOpen', 'updatedAt']));
+                          && request.resource.data.items is list
+                          && request.resource.data.items.size() > 0
+                          && request.resource.data.items.size() <= 200
+                          && onlyChanges([
+                            'items', 'discount', 'paidAmount',
+                            'customerId', 'customerName', 'customerPhone',
+                            'paymentMethod', 'note', 'oldDebtCollected',
+                            'editOpen', 'updatedAt'
+                          ]));
         allow delete: if managerOf(shopId);
       }
 
@@ -162,8 +171,9 @@ service cloud.firestore {
         allow delete: if managerOf(shopId);
       }
 
-      // علامات العمليات: كل طلب مزامنة بيسجّل علامة، والأجهزة التانية بتسأل عليها كل دقيقة
-      // علشان تعرف إيه المستندات اللي اتغيّرت. العلامة بتتكتب مرة واحدة وبعدين متتغيرش.
+      // علامات العمليات: كل طلب مزامنة بيسجّل علامة، وباقي نسخ التطبيق بتسأل عليها
+      // علشان تعرف إيه المستندات اللي اتغيّرت. حقل device قيمته هوية نسخة التشغيل
+      // المؤقتة (مش حرف جهاز)، والعلامة بتتكتب مرة واحدة وبعدين متتغيرش.
       match /ops/{opId} {
         allow read: if inShop(shopId);
         allow create: if inShop(shopId)
@@ -173,7 +183,8 @@ service cloud.firestore {
         allow delete: if managerOf(shopId);
       }
 
-      // حروف الأجهزة (A, B, C...): الحرف بيتسجّل مرة واحدة ومحدش ياخده تاني.
+      // مجموعة قديمة لحروف الأجهزة. النسخ الجديدة ما بتستخدمهاش ولا بتحجز حروف،
+      // وسيبناها في القواعد للتوافق مع أي نسخة قديمة لسه شغالة.
       match /devices/{code} {
         allow read: if inShop(shopId);
         allow create: if inShop(shopId)

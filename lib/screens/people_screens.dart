@@ -299,9 +299,8 @@ class _CustomerRowState extends State<_CustomerRow> {
                 if (owes) ...[
                   SizedBox(
                     width: 150,
-                    child: TextField(
+                    child: NumberTextField(
                       controller: _pay,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       onSubmitted: (_) => _collect(),
                       decoration: const InputDecoration(labelText: 'مبلغ السداد', isDense: true),
                     ),

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:khalifa_pos/core/device_ids.dart';
+import 'package:khalifa_pos/core/global_ids.dart';
 import 'package:khalifa_pos/core/firestore_codec.dart';
 import 'package:khalifa_pos/core/models.dart';
 import 'package:khalifa_pos/core/pos_data.dart';
@@ -18,21 +18,26 @@ CartLine unitLine(PosData d, int productId, double qty) {
 }
 
 void main() {
-  group('أرقام الأجهزة', () {
-    test('الفواتير القديمة بتتعرض زي ما هي والجديدة بحرف الجهاز', () {
+  group('الأرقام العالمية بدون حروف أجهزة', () {
+    test('الفواتير القديمة بتتعرض زي ما هي والجديدة أرقام طويلة متقسمة', () {
       expect(invoiceLabel(1050), '1050');
       expect(invoiceLabel(invoiceStart(1)), 'A-1001');
       expect(invoiceLabel(invoiceStart(2) + 4), 'B-1005');
+      expect(invoiceLabel(1234567890123456), '1234-5678-9012-3456');
     });
 
-    test('الحروف والأرقام', () {
-      expect(deviceNoOfLetter('a'), 1);
-      expect(deviceNoOfLetter('C'), 3);
-      expect(deviceNoOfLetter('?'), 0);
-      expect(deviceNoOfLetter('AB'), 0);
-      expect(deviceNoOfId(5), 0);
-      expect(deviceNoOfId(idBase(2) + 7), 2);
-      expect(deviceNoOfInvoice(invoiceStart(3)), 3);
+    test('الأرقام الجديدة في النطاق الآمن ومش بتتكرر عملياً', () {
+      final ids = {for (var i = 0; i < 1000; i++) newGlobalId()};
+      expect(ids.length, 1000);
+      expect(ids.every(isGlobalId), isTrue);
+    });
+
+    test('معاينة الفاتورة والحفظ بيستخدموا نفس الرقم العالمي', () {
+      final d = PosData.sample();
+      final draft = d.previewSale([unitLine(d, 1, 1)]);
+      expect(isGlobalId(draft.number), isTrue);
+      final sale = d.completeSale([unitLine(d, 1, 1)]);
+      expect(sale.number, draft.number);
     });
   });
 
@@ -47,7 +52,7 @@ void main() {
         'tags': ['a', 'b'],
         'nested': {'x': 1, 'y': 'z'},
         'empty': <Object?>[],
-        'big': idBase(2) + 7,
+        'big': 1234567890123456,
       };
       expect(decodeFields(encodeFields(m)), equals(m));
     });
@@ -102,7 +107,7 @@ void main() {
 
     test('الموظف مبيرصدش الموردين والمشتريات', () {
       final names = syncCollections.where((c) => c.managerOnly).map((c) => c.name).toSet();
-      expect(names, {'purchases', 'suppliers', 'supplierPayments'});
+      expect(names, {'purchases', 'suppliers', 'supplierPayments', 'supplierDebtAdds'});
       final d = PosData.sample();
       final shadow = SyncShadow()..snapshot(d, isManager: false);
       d.suppliers.add(const Supplier(id: 900, name: 'مورد', phone: ''));

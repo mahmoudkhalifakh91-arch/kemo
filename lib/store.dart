@@ -5,47 +5,148 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'alerts.dart';
 import 'auth.dart';
+import 'core/format.dart' show num2;
 import 'core/models.dart';
 import 'core/pos_data.dart';
 import 'push.dart';
 import 'sync.dart';
 
-const _dataKey = 'khalifa_pos_data_v1';
+const _legacyDataKey = 'khalifa_pos_data_v1';
+const _dataKeyPrefix = 'khalifa_pos_data_v2_';
+const _legacyDataMigratedToKey = 'khalifa_pos_data_legacy_migrated_to';
 
-class PosStore extends ChangeNotifier implements SyncHost {
-  PosStore._(this._prefs, this.data, this.loadError);
+String _dataKeyForShop(String? shopId) =>
+    shopId == null || shopId.isEmpty ? _legacyDataKey : '$_dataKeyPrefix${Uri.encodeComponent(shopId)}';
 
-  /// تحميل البيانات المحفوظة (أو بيانات فاضية لو أول تشغيل).
-  static Future<PosStore> load({AuthService? auth}) async {
-    final prefs = await SharedPreferences.getInstance();
-    PosData data;
-    String? error;
-    final raw = prefs.getString(_dataKey);
-    if (raw == null) {
-      data = PosData.empty();
-    } else {
-      try {
-        data = PosData.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-      } catch (_) {
-        data = PosData.empty();
-        error = 'تعذّر قراءة البيانات المحفوظة، تم تحميل بيانات جديدة';
+/// بيانات العميل والدفع اللي في سلة البيع الحالية.
+///
+/// بنحتفظ بيها في الـ store مش في الشاشة بس، علشان فتح فاتورة قديمة للتعديل
+/// ما يضيّعش الفاتورة الجديدة اللي الكاشير كان بيكتبها، والتنقل بين التبويبات
+/// ما يمسحش العميل والخصم والمدفوع.
+class InvoiceDraft {
+  InvoiceDraft({
+    this.customerId,
+    this.customerName = '',
+    this.customerPhone = '',
+    this.credit = false,
+    this.discountText = '',
+    this.paidText = '',
+    this.paymentMethod = 'نقدي',
+    this.note = '',
+  });
+
+  int? customerId;
+  String customerName, customerPhone;
+  bool credit;
+  String discountText, paidText, paymentMethod, note;
+
+  InvoiceDraft copy() => InvoiceDraft(
+        customerId: customerId,
+        customerName: customerName,
+        customerPhone: customerPhone,
+        credit: credit,
+        discountText: discountText,
+        paidText: paidText,
+        paymentMethod: paymentMethod,
+        note: note,
+      );
+
+  void assign(InvoiceDraft other) {
+    customerId = other.customerId;
+    customerName = other.customerName;
+    customerPhone = other.customerPhone;
+    credit = other.credit;
+    discountText = other.discountText;
+    paidText = other.paidText;
+    paymentMethod = other.paymentMethod;
+    note = other.note;
+  }
+
+  void reset() => assign(InvoiceDraft());
+}
+
+class PosStore extends ChangeNotifier with WidgetsBindingObserver implements SyncHost {
+  PosStore._(this._prefs, this.data, this.loadError, this._dataShopId);
+
+  /// نسخة اختبار من غير مؤقتات أو مزامنة أو تسجيل دخول.
+  PosStore.forTest(this._prefs, this.data, {this.user})
+      : loadError = null,
+        _dataShopId = null;
+
+  static ({PosData data, String? error}) _readData(SharedPreferences prefs, String? shopId) {
+    final key = _dataKeyForShop(shopId);
+    var raw = prefs.getString(key);
+    if (raw == null && key != _legacyDataKey) {
+      // ترحيل بيانات النسخ القديمة مرة واحدة بس، وللمحل اللي كانت مربوطة بيه.
+      final migratedTo = prefs.getString(_legacyDataMigratedToKey);
+      var legacyShopMatches = migratedTo == null || migratedTo == shopId;
+      if (legacyShopMatches && migratedTo == null) {
+        try {
+          final legacySync = prefs.getString('khalifa_sync_v1');
+          if (legacySync != null) {
+            final legacyShop = (jsonDecode(legacySync) as Map<String, dynamic>)['shop'];
+            if (legacyShop != null && legacyShop != shopId) legacyShopMatches = false;
+          }
+        } catch (_) {}
+      }
+      if (legacyShopMatches) {
+        raw = prefs.getString(_legacyDataKey);
+        if (raw != null) {
+          unawaited(prefs.setString(key, raw));
+          unawaited(prefs.setString(_legacyDataMigratedToKey, shopId!));
+        }
       }
     }
-    final store = PosStore._(prefs, data, error);
+    if (raw == null) return (data: PosData.empty(), error: null);
+    try {
+      return (data: PosData.fromJson(jsonDecode(raw) as Map<String, dynamic>), error: null);
+    } catch (_) {
+      return (data: PosData.empty(), error: 'تعذّر قراءة البيانات المحفوظة، تم تحميل بيانات جديدة');
+    }
+  }
+
+  /// تحميل بيانات المحل الحالي (أو بيانات فاضية لو أول تشغيل).
+  ///
+  /// البيانات المحلية منفصلة لكل shopId، ففتح حساب محل تاني على نفس الجهاز
+  /// أو المتصفح ما يخلطش بيانات المحلين ولا يرفع طابور محل تحت حساب محل تاني.
+  static Future<PosStore> load({AuthService? auth}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final shopId = auth?.cachedShopId;
+    final loaded = _readData(prefs, shopId);
+    final store = PosStore._(prefs, loaded.data, loaded.error, shopId);
     store.auth = auth;
+    WidgetsBinding.instance.addObserver(store);
     if (auth != null) store.sync = SyncEngine(prefs, auth, store);
     // المستخدم المحفوظ من آخر دخول (بيشتغل من غير نت)، وبنراجعه مع السيرفر في الخلفية.
     store.user = auth?.restoreUser();
     if (store.user != null) {
-      unawaited(store._verifyUser());
       store.sync?.start();
+      unawaited(store._verifyUser());
     }
     store._startAlerts();
     return store;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && user != null) {
+      unawaited(sync?.syncNow(forcePull: true) ?? Future<void>.value());
+    }
+  }
+
+  Future<void> _switchDataShop(String? shopId) async {
+    if (shopId == _dataShopId) return;
+    await _save();
+    final loaded = _readData(_prefs, shopId);
+    data = loaded.data;
+    loadError = loaded.error;
+    _dataShopId = shopId;
+    _resetInvoiceFormState();
   }
 
   /// فحص التنبيهات كل دقيقة والتطبيق مفتوح.
@@ -64,7 +165,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
   /// حفظ البيانات في التخزين المحلي للمتصفح.
   Future<void> _save() async {
     try {
-      await _prefs.setString(_dataKey, jsonEncode(data.toJson()));
+      await _prefs.setString(_dataKeyForShop(_dataShopId), jsonEncode(data.toJson()));
       if (saveError != null) {
         saveError = null;
         notifyListeners();
@@ -76,6 +177,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
   }
 
   final SharedPreferences _prefs;
+  String? _dataShopId;
   late final AlertEngine alerts = AlertEngine(_prefs, canSend: () => false); // Push بعيد متوقف على Spark
   Timer? _alertTimer;
   @override
@@ -100,6 +202,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
 
   T mutate<T>(T Function(PosData d) action) {
     data.actor = user?.username ?? '';
+    data.actorIsManager = user?.isManager ?? false;
     final result = action(data);
     _trimCart();
     sync?.capture();
@@ -110,10 +213,184 @@ class PosStore extends ChangeNotifier implements SyncHost {
     return result;
   }
 
-  // ---------- السلة ----------
+  // ---------- السلة وشبكة المنتجات ----------
   /// بنود السلة. كل بند = منتج + طريقة بيع، فنفس المنتج ممكن يظهر مرتين (شيكارة وكيلو).
   final List<CartLine> cart = [];
   int _lineSeq = 0;
+
+  /// بيانات العميل والدفع في سلة البيع الحالية.
+  final InvoiceDraft invoiceDraft = InvoiceDraft();
+
+  /// بيتغير لما نموذج السلة يتبدل كله (فتح تعديل / إلغاء / حفظ)، فالشاشة تعيد
+  /// بناء خاناتها من [invoiceDraft]. الكتابة العادية ما بتغيّروش.
+  int invoiceDraftVersion = 0;
+
+  int? _editingSaleNumber;
+  Sale? _editingOriginal;
+  List<CartLine>? _preEditCart;
+  InvoiceDraft? _preEditDraft;
+
+  bool get isEditingSale => _editingSaleNumber != null;
+  int? get editingSaleNumber => _editingSaleNumber;
+  Sale? get editingSale => _editingOriginal;
+
+  void updateInvoiceDraft(InvoiceDraft draft) => invoiceDraft.assign(draft);
+
+  void _replaceInvoiceDraft(InvoiceDraft draft) {
+    invoiceDraft.assign(draft);
+    invoiceDraftVersion++;
+  }
+
+  void _resetInvoiceFormState() {
+    _editingSaleNumber = null;
+    _editingOriginal = null;
+    _preEditCart = null;
+    _preEditDraft = null;
+    cart.clear();
+    _replaceInvoiceDraft(InvoiceDraft());
+  }
+
+  /// كمية الفاتورة الأصلية لكل منتج أثناء التعديل. دي كانت اتخصمت من المخزون
+  /// وقت البيع، فهي متاحة لإعادة استخدامها في نفس الفاتورة.
+  Map<int, double> get _editingStockAllowance {
+    final allowance = <int, double>{};
+    for (final it in _editingOriginal?.items ?? const <SaleItem>[]) {
+      allowance[it.productId] = (allowance[it.productId] ?? 0) + it.stockUse;
+    }
+    return allowance;
+  }
+
+  double availableStockFor(int productId) =>
+      (data.product(productId)?.stock ?? 0) + (_editingStockAllowance[productId] ?? 0);
+
+  double customerDebtForForm(int customerId) =>
+      data.customerDebt(customerId, excludeSaleNumber: _editingSaleNumber);
+
+  /// فتح فاتورة موجودة كاملة في شبكة المنتجات والسلة للتعديل.
+  ///
+  /// لو فيه فاتورة جديدة لسه بتتكتب، بنحتفظ بسلة وبياناتها ونرجّعهم بعد
+  /// حفظ التعديل أو إلغائه، فالتعديل ما يضيّعش شغل الكاشير الحالي.
+  void beginEditSale(Sale sale) {
+    if (_editingSaleNumber == sale.number) return;
+    data.actor = user?.username ?? '';
+    data.actorIsManager = user?.isManager ?? false;
+    data.assertCanEditSale(sale.number);
+    final current = data.sales.firstWhere((s) => s.number == sale.number);
+    if (!isEditingSale) {
+      _preEditCart = [for (final l in cart) l.copy()];
+      _preEditDraft = invoiceDraft.copy();
+    }
+    _editingSaleNumber = current.number;
+    _editingOriginal = current;
+    cart
+      ..clear()
+      ..addAll([
+        for (final it in current.items)
+          CartLine(
+            id: ++_lineSeq,
+            productId: it.productId,
+            soldAs: it.soldAs,
+            quantity: it.quantity,
+            unitPrice: it.sellPrice,
+            unitCost: it.buyPrice,
+            bagWeightKg: it.bagWeightKg,
+            unitLabel: it.unitLabel,
+            note: it.note,
+            productName: it.name,
+            partNo: it.partNo,
+            warrantyDays: it.warrantyDays,
+          ),
+      ]);
+    _replaceInvoiceDraft(
+      InvoiceDraft(
+        customerId: current.customerId,
+        customerName: current.customerName,
+        customerPhone: current.customerPhone,
+        credit: current.isCredit,
+        discountText: current.discount > 0 ? num2(current.discount) : '',
+        paidText: current.paidAmount == null ? '' : num2(current.paidAmount!),
+        paymentMethod: current.paymentMethod.isEmpty ? 'نقدي' : current.paymentMethod,
+        note: current.note,
+      ),
+    );
+    notifyListeners();
+  }
+
+  void _restorePreEditForm() {
+    final previousCart = _preEditCart ?? const <CartLine>[];
+    final previousDraft = _preEditDraft ?? InvoiceDraft();
+    _editingSaleNumber = null;
+    _editingOriginal = null;
+    _preEditCart = null;
+    _preEditDraft = null;
+    cart
+      ..clear()
+      ..addAll([for (final l in previousCart) l.copy()]);
+    _replaceInvoiceDraft(previousDraft);
+    _trimCart();
+  }
+
+  /// إلغاء تعديل الفاتورة ورجوع سلة الفاتورة الجديدة زي ما كانت.
+  void cancelEditSale() {
+    if (!isEditingSale) return;
+    _restorePreEditForm();
+    notifyListeners();
+  }
+
+  Sale previewEditedSale({
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+    String paymentMethod = '',
+    String note = '',
+  }) {
+    final number = _editingSaleNumber;
+    if (number == null) throw PosException('مفيش فاتورة مفتوحة للتعديل');
+    data.actor = user?.username ?? '';
+    data.actorIsManager = user?.isManager ?? false;
+    return data.previewReplaceSale(
+      number,
+      cart,
+      discount: discount,
+      customerId: customerId,
+      customerName: customerName,
+      customerPhone: customerPhone,
+      paid: paid,
+      paymentMethod: paymentMethod,
+      note: note,
+    );
+  }
+
+  Sale saveEditedSale({
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+    String paymentMethod = '',
+    String note = '',
+  }) {
+    final number = _editingSaleNumber;
+    if (number == null) throw PosException('مفيش فاتورة مفتوحة للتعديل');
+    final sale = mutate(
+      (d) => d.replaceSale(
+        number,
+        List.of(cart),
+        discount: discount,
+        customerId: customerId,
+        customerName: customerName,
+        customerPhone: customerPhone,
+        paid: paid,
+        paymentMethod: paymentMethod,
+        note: note,
+      ),
+    );
+    _restorePreEditForm();
+    notifyListeners();
+    return sale;
+  }
 
   CartLine? _lineById(int id) {
     for (final l in cart) {
@@ -128,18 +405,13 @@ class PosStore extends ChangeNotifier implements SyncHost {
       .fold<double>(0, (a, l) => a + l.stockUse);
 
   void _ensureStock(Product p, double needed) {
-    if (needed > p.stock + 0.0001) throw PosException('الكمية غير كافية في المخزن');
+    if (needed > availableStockFor(p.id) + 0.0001) throw PosException('الكمية غير كافية في المخزن');
   }
 
   void _trimCart() {
     final left = <int, double>{};
     for (final l in cart.toList()) {
-      final p = data.product(l.productId);
-      if (p == null) {
-        cart.remove(l);
-        continue;
-      }
-      final remaining = left[p.id] ?? p.stock;
+      final remaining = left[l.productId] ?? availableStockFor(l.productId);
       if (remaining <= 0) {
         cart.remove(l);
         continue;
@@ -148,13 +420,13 @@ class PosStore extends ChangeNotifier implements SyncHost {
         final q = l.soldAs == soldBag
             ? (l.bagWeightKg > 0 ? (remaining / l.bagWeightKg).floorToDouble() : 0.0)
             : money(remaining);
-        if (q <= 0) {
+        if (q <= 0 || !l.quantityOk(q)) {
           cart.remove(l);
           continue;
         }
         l.quantity = q;
       }
-      left[p.id] = money(remaining - l.stockUse);
+      left[l.productId] = money(remaining - l.stockUse);
     }
   }
 
@@ -166,17 +438,14 @@ class PosStore extends ChangeNotifier implements SyncHost {
       cart.remove(l);
     } else {
       final q = money(quantity);
-      if ((l.soldAs == soldUnit || l.soldAs == soldBag) && q != q.roundToDouble()) {
+      if (!l.quantityOk(q)) {
         throw PosException('الكمية لازم تكون رقم صحيح');
       }
-      final p = data.product(l.productId);
-      if (p == null) {
-        cart.remove(l);
-      } else {
-        final use = l.soldAs == soldBag ? q * l.bagWeightKg : q;
-        _ensureStock(p, reservedStock(p.id, exceptLine: l.id) + use);
-        l.quantity = q;
+      final use = l.soldAs == soldBag ? q * l.bagWeightKg : q;
+      if (reservedStock(l.productId, exceptLine: l.id) + use > availableStockFor(l.productId) + 0.0001) {
+        throw PosException('الكمية غير كافية في المخزن');
       }
+      l.quantity = q;
     }
     notifyListeners();
   }
@@ -202,6 +471,10 @@ class PosStore extends ChangeNotifier implements SyncHost {
           quantity: 1,
           unitPrice: p.sellPrice,
           unitCost: p.buyPrice,
+          unitLabel: p.labelFor(soldAs),
+          productName: p.name,
+          partNo: p.partNo,
+          warrantyDays: p.warrantyDays,
         ),
       );
     }
@@ -235,7 +508,11 @@ class PosStore extends ChangeNotifier implements SyncHost {
           unitPrice: unitPrice ?? (bag ? p.bagPrice : p.sellPrice),
           unitCost: bag ? p.bagCost : p.buyPrice,
           bagWeightKg: bag ? p.bagWeightKg : 0,
+          unitLabel: p.labelFor(soldAs),
           note: note,
+          productName: p.name,
+          partNo: p.partNo,
+          warrantyDays: p.warrantyDays,
         ),
       );
     }
@@ -279,6 +556,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
     String paymentMethod = '',
     String note = '',
   }) {
+    if (isEditingSale) throw PosException('فيه فاتورة مفتوحة للتعديل، احفظ التعديل أو ألغه الأول');
     final sale = mutate(
       (d) => d.completeSale(
         List.of(cart),
@@ -293,6 +571,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
       ),
     );
     cart.clear();
+    invoiceDraft.reset();
     notifyListeners();
     return sale;
   }
@@ -339,7 +618,9 @@ class PosStore extends ChangeNotifier implements SyncHost {
   Future<void> signIn(String identifier, String password) async {
     final a = auth;
     if (a == null) throw PosException('خدمة تسجيل الدخول غير متاحة');
+    sync?.stop();
     user = await a.signIn(identifier, password);
+    await _switchDataShop(a.cachedShopId);
     sync?.start();
     notifyListeners();
     _syncPush();
@@ -353,7 +634,16 @@ class PosStore extends ChangeNotifier implements SyncHost {
     if (r.revoked) {
       logout();
     } else if (r.user != null && user != null) {
+      final roleChanged = r.user!.isManager != user!.isManager;
+      final shopChanged = a.cachedShopId != _dataShopId;
+      if (roleChanged || shopChanged) sync?.stop();
       user = r.user;
+      if (shopChanged) await _switchDataShop(a.cachedShopId);
+      if (roleChanged || shopChanged) {
+        sync?.start();
+      } else {
+        unawaited(sync?.syncNow(forcePull: true) ?? Future<void>.value());
+      }
       notifyListeners();
     }
   }
@@ -361,7 +651,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
   void logout() {
     sync?.stop();
     user = null;
-    cart.clear();
+    _resetInvoiceFormState();
     notifyListeners();
     final a = auth;
     if (a != null) unawaited(_signOut(a));
@@ -377,7 +667,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
 
   /// تفريغ السلة من غير تسجيل خروج (بعد استرجاع نسخة أو مسح البيانات المحلية).
   void _resetCart() {
-    cart.clear();
+    _resetInvoiceFormState();
     notifyListeners();
   }
 
@@ -385,14 +675,25 @@ class PosStore extends ChangeNotifier implements SyncHost {
   String exportBackup() => jsonEncode(data.toJson());
 
   Future<void> restoreBackup(String raw) async {
-    if (sync?.enabled == true) {
-      throw PosException('استرجاع نسخة غير متاح والمزامنة شغالة (هيبوّظ البيانات على باقي الأجهزة)');
-    }
     final PosData parsed;
     try {
       parsed = PosData.fromJson(jsonDecode(raw) as Map<String, dynamic>);
     } catch (_) {
       throw PosException('ملف النسخة الاحتياطية غير صالح');
+    }
+    final s = sync;
+    if (s != null && s.enabled) {
+      // المزامنة شغالة: المدير بس. بنمسح السيرفر وبعدها النسخة بتترفع كأنها بيانات جديدة، وباقي الأجهزة تسحبها.
+      if (user?.isManager != true) throw PosException('المدير بس يقدر يسترجع نسخة والمزامنة شغالة');
+      await s.wipeServer();
+      data = PosData.empty();
+      s.afterLocalWipe(); // اللقطة بتبقى فاضية، فالنسخة المسترجعة بتتحسب كلها تغييرات جديدة
+      data = parsed;
+      _resetCart();
+      s.capture(forceSettings: true);
+      notifyListeners();
+      await _save();
+      return;
     }
     data = parsed;
     _resetCart();
@@ -422,7 +723,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
       await _save();
       return;
     }
-    await _prefs.remove(_dataKey);
+    await _prefs.remove(_dataKeyForShop(_dataShopId));
     data = PosData.empty();
     _resetCart();
   }

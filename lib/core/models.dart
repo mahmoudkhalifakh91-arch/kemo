@@ -188,11 +188,20 @@ class CartLine {
     required this.unitPrice,
     required this.unitCost,
     this.bagWeightKg = 0,
+    this.unitLabel = '',
     this.note = '',
+    this.productName = '',
+    this.partNo = '',
+    this.warrantyDays = 0,
   });
 
   final int id, productId;
-  final String soldAs, note;
+  final String soldAs, note, unitLabel;
+
+  /// نسخة من بيانات الصنف وقت إضافته أو وقت فتح فاتورة قديمة للتعديل.
+  /// بتخلي البند يظهر ويتعدل حتى لو الصنف اتحذف من المخزون بعد البيع.
+  final String productName, partNo;
+  final int warrantyDays;
   double quantity;
 
   /// سعر وتكلفة الوحدة المباعة (للشيكارة: سعر وتكلفة الشيكارة).
@@ -200,8 +209,41 @@ class CartLine {
 
   double get lineTotal => money(unitPrice * quantity);
 
+  /// الكمية لازم تكون عدد صحيح (قطع وشكاير) مش كيلو أو متر.
+  bool get isWhole => soldAs == soldUnit || soldAs == soldBag;
+
+  bool quantityOk(double q) => !isWhole || q == q.roundToDouble();
+
   /// اللي هيتخصم من المخزن (بالكيلو لو شيكارة).
   double get stockUse => soldAs == soldBag ? quantity * bagWeightKg : quantity;
+
+  String displayName(Product? p) => productName.isNotEmpty ? productName : (p?.name ?? 'صنف محذوف');
+
+  String displayLabel(Product? p) {
+    if (unitLabel.isNotEmpty) return unitLabel;
+    if (p != null) return p.labelFor(soldAs);
+    return switch (soldAs) {
+      soldBag => 'شيكارة',
+      soldKilo => 'كجم',
+      soldMeter => 'متر',
+      _ => 'قطعة',
+    };
+  }
+
+  CartLine copy({int? id, double? quantity}) => CartLine(
+        id: id ?? this.id,
+        productId: productId,
+        soldAs: soldAs,
+        quantity: quantity ?? this.quantity,
+        unitPrice: unitPrice,
+        unitCost: unitCost,
+        bagWeightKg: bagWeightKg,
+        unitLabel: unitLabel,
+        note: note,
+        productName: productName,
+        partNo: partNo,
+        warrantyDays: warrantyDays,
+      );
 }
 
 class SaleItem {

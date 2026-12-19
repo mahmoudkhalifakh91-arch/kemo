@@ -170,7 +170,7 @@ class _BulkDialogState extends State<_BulkDialog> {
     final dark = isDark(context);
     final hint = Theme.of(context).hintColor;
     final c = _calc();
-    final double available = (p.stock - widget.store.reservedStock(p.id)).clamp(0.0, double.infinity).toDouble();
+    final double available = (widget.store.availableStockFor(p.id) - widget.store.reservedStock(p.id)).clamp(0.0, double.infinity).toDouble();
     final exceeds = c.kg > available + 0.001;
     final valid = c.qty > 0 && c.total > 0;
     final remaining = money((available - c.kg).clamp(0.0, double.infinity));
@@ -312,11 +312,10 @@ class _BulkDialogState extends State<_BulkDialog> {
                     Row(
                       children: [
                         Expanded(
-                          child: TextField(
+                          child: NumberTextField(
                             key: ValueKey(_mode),
                             controller: _ctrl,
                             autofocus: true,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             onChanged: (_) => setState(() {}),
                             style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
                           ),

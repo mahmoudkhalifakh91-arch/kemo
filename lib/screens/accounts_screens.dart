@@ -11,7 +11,7 @@ import '../invoice/statement_preview.dart';
 import '../invoice/invoice_preview.dart';
 import '../store.dart';
 import '../widgets.dart';
-import '../core/device_ids.dart';
+import '../core/global_ids.dart';
 
 typedef AmountResult = ({double amount, String note});
 

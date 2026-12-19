@@ -18,7 +18,7 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'invoice_page.dart';
 import 'thermal.dart';
-import '../core/device_ids.dart';
+import '../core/global_ids.dart';
 
 Future<void> showInvoice(BuildContext context, PosStore store, Sale sale) => Navigator.of(context).push(
       MaterialPageRoute<void>(

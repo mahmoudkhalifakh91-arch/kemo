@@ -1,5 +1,6 @@
 /// منطق الكاشير كله هنا (مخزون / بيع / فواتير / مشتريات).
 /// كل عملية بتتأكد من البيانات الأول وبعدين تعدّل.
+import 'global_ids.dart';
 import 'models.dart';
 
 class PosException implements Exception {
@@ -25,11 +26,19 @@ class PosData {
   List<SaleReturn> returns;
   List<Shift> shifts;
   List<LogEntry> logs; // الأحدث أولاً
+  /// عدّادات قديمة محفوظة للتوافق مع النسخ الاحتياطية بس.
+  /// الأرقام الجديدة عالمية وعشوائية، فمش مربوطة بجهاز ولا بعدّاد محلي.
   int nextId;
   int nextInvoice;
 
+  final int Function() _idGenerator;
+  int? _pendingInvoiceNumber;
+
   /// اسم المستخدم الحالي (بيتحدد من store) علشان سجل النشاط.
   String actor = '';
+
+  /// المستخدم الحالي مدير؟ (الـ store بيظبطها قبل كل عملية). الافتراضي true للاستخدام المباشر والاختبارات.
+  bool actorIsManager = true;
 
   PosData({
     List<Product>? products,
@@ -49,7 +58,9 @@ class PosData {
     List<LogEntry>? logs,
     this.nextId = 1000,
     this.nextInvoice = 1001,
-  })  : products = products ?? [],
+    int Function()? idGenerator,
+  })  : _idGenerator = idGenerator ?? newGlobalId,
+        products = products ?? [],
         payments = payments ?? [],
         debtAdds = debtAdds ?? [],
         suppliers = suppliers ?? [],
@@ -206,7 +217,11 @@ class PosData {
 
   static String monthKey(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
 
-  int newId() => nextId++;
+  /// معرّف عالمي جديد: ينفع يتولّد على أي عدد أجهزة/متصفحات في نفس اللحظة.
+  int newId() => _idGenerator();
+
+  /// رقم الفاتورة اللي هيتستخدم في البيع الجاي. المعاينة والحفظ بيستخدموا نفس الرقم.
+  int get previewInvoiceNumber => _pendingInvoiceNumber ??= newId();
 
   /// تسجيل نشاط (آخر 500 عملية بس).
   void addLog(String action, [String details = '']) {
@@ -271,29 +286,44 @@ class PosData {
 
   // ---------- البيع ----------
   /// بنود الفاتورة من السلة (بيتأكد من الكميات والمخزون) من غير ما يغيّر أي حاجة.
-  List<SaleItem> _saleItems(List<CartLine> cart) {
+  ///
+  /// [stockAllowance] بتستخدم وقت تعديل فاتورة موجودة: كمية الفاتورة الأصلية
+  /// كانت اتخصمت من المخزون قبل كده، فبتتضاف للمتاح أثناء التحقق. ولو الصنف
+  /// اتحذف من المخزون بعد البيع، [allowMissingSnapshot] بتسمح بتعديل البند
+  /// من بياناته المحفوظة في الفاتورة بدل ما التعديل يقف خالص.
+  List<SaleItem> _saleItems(
+    List<CartLine> cart, {
+    Map<int, double> stockAllowance = const {},
+    bool allowMissingSnapshot = false,
+  }) {
     final items = <SaleItem>[];
     final used = <int, double>{};
     for (final l in cart) {
       final p = product(l.productId);
-      if (p == null) throw PosException('منتج في السلة لم يعد موجوداً');
-      if (l.quantity <= 0) throw PosException('الكمية غير صحيحة في "${p.name}"');
-      final total = (used[p.id] ?? 0) + l.stockUse;
-      if (total > p.stock + 0.0001) throw PosException('الكمية غير كافية من "${p.name}"');
-      used[p.id] = total;
+      final name = l.displayName(p);
+      if (p == null && !(allowMissingSnapshot && l.productName.isNotEmpty)) {
+        throw PosException('منتج في السلة لم يعد موجوداً');
+      }
+      if (!l.quantity.isFinite || l.quantity <= 0 || !l.quantityOk(l.quantity)) {
+        throw PosException('الكمية غير صحيحة في "$name"');
+      }
+      final total = (used[l.productId] ?? 0) + l.stockUse;
+      final available = (p?.stock ?? 0) + (stockAllowance[l.productId] ?? 0);
+      if (total > available + 0.0001) throw PosException('الكمية غير كافية من "$name"');
+      used[l.productId] = total;
       items.add(
         SaleItem(
-          productId: p.id,
-          name: p.name,
-          quantity: l.quantity,
+          productId: l.productId,
+          name: name,
+          quantity: money(l.quantity),
           sellPrice: l.unitPrice,
           buyPrice: l.unitCost,
           soldAs: l.soldAs,
-          unitLabel: p.labelFor(l.soldAs),
+          unitLabel: l.displayLabel(p),
           bagWeightKg: l.bagWeightKg,
           note: l.note,
-          partNo: p.partNo,
-          warrantyDays: p.warrantyDays,
+          partNo: l.partNo.isNotEmpty ? l.partNo : (p?.partNo ?? ''),
+          warrantyDays: l.warrantyDays != 0 ? l.warrantyDays : (p?.warrantyDays ?? 0),
         ),
       );
     }
@@ -356,7 +386,7 @@ class PosData {
       }
     }
     return Sale(
-      number: nextInvoice,
+      number: previewInvoiceNumber,
       date: DateTime.now(),
       items: items,
       discount: money(discount),
@@ -423,8 +453,10 @@ class PosData {
       final priorDebt = customerDebt(found.id);
       overpayApplied = overpaid > priorDebt ? priorDebt : overpaid;
     }
+    final invoiceNumber = previewInvoiceNumber;
+    _pendingInvoiceNumber = null;
     final sale = Sale(
-      number: nextInvoice++,
+      number: invoiceNumber,
       date: now ?? DateTime.now(),
       items: items,
       discount: money(discount),
@@ -441,7 +473,7 @@ class PosData {
       _adjustStock(it.productId, -it.stockUse);
     }
     sales.insert(0, sale);
-    if (sale.isCredit) addLog('بيع بالأجل', 'فاتورة ${sale.number} - ${sale.customerName} - الباقي ${sale.due}');
+    if (sale.isCredit) addLog('بيع بالأجل', 'فاتورة ${invoiceLabel(sale.number)} - ${sale.customerName} - الباقي ${sale.due}');
     return sale;
   }
 
@@ -451,7 +483,7 @@ class PosData {
     final i = sales.indexWhere((s) => s.number == number);
     if (i < 0) throw PosException('الفاتورة غير موجودة');
     final old = sales[i];
-    if (!byManager && !old.editOpen) {
+    if ((!actorIsManager || !byManager) && !old.editOpen) {
       throw PosException('تعديل الفواتير للمدير بس. اطلب منه يفتح لك التعديل على الفاتورة دي');
     }
     if (returns.any((r) => r.saleNumber == number)) throw PosException('الفاتورة عليها مرتجعات، لا يمكن تعديلها');
@@ -496,23 +528,198 @@ class PosData {
       oldDebtCollected: old.oldDebtCollected,
     );
     sales[i] = updated;
-    addLog('تعديل فاتورة', 'فاتورة ${old.number}: ${old.total} → ${updated.total}');
+    addLog('تعديل فاتورة', 'فاتورة ${invoiceLabel(old.number)}: ${old.total} → ${updated.total}');
     return updated;
   }
 
-  /// المدير بس (التحقق في الواجهة والقواعد): فتح/قفل تعديل فاتورة للموظفين.
-  void setSaleEditOpen(int number, bool open) {
+  Sale _saleForEdit(int number) {
     final i = sales.indexWhere((s) => s.number == number);
+    if (i < 0) throw PosException('الفاتورة غير موجودة');
+    final old = sales[i];
+    if (!actorIsManager && !old.editOpen) {
+      throw PosException('تعديل الفواتير للمدير بس. اطلب منه يفتح لك التعديل على الفاتورة دي');
+    }
+    if (returns.any((r) => r.saleNumber == number)) {
+      throw PosException('الفاتورة عليها مرتجعات، لا يمكن تعديلها');
+    }
+    return old;
+  }
+
+  /// التأكد إن الفاتورة ينفع تتفتح للتعديل الكامل في شبكة المنتجات والسلة.
+  void assertCanEditSale(int number) => _saleForEdit(number);
+
+  ({Customer? customer, String name, String phone}) _resolveEditCustomer(
+    int? customerId,
+    String customerName,
+    String customerPhone, {
+    required bool create,
+  }) {
+    var name = customerName.trim();
+    var phone = customerPhone.trim();
+    Customer? found;
+    for (final c in customers) {
+      if (c.id == customerId) found = c;
+    }
+    if (found == null && (name.isNotEmpty || phone.isNotEmpty)) {
+      found = findCustomer(name, phone);
+      if (found == null && create) {
+        found = Customer(id: newId(), name: name.isEmpty ? phone : name, phone: phone);
+        customers.insert(0, found);
+      }
+    }
+    if (found != null) {
+      if (name.isEmpty) name = found.name;
+      if (phone.isEmpty) phone = found.phone;
+    }
+    return (customer: found, name: name, phone: phone);
+  }
+
+  Sale _buildEditedSale(
+    Sale old,
+    List<CartLine> cart, {
+    required double discount,
+    required int? customerId,
+    required String customerName,
+    required String customerPhone,
+    required double? paid,
+    required String paymentMethod,
+    required String note,
+    required bool createCustomer,
+  }) {
+    if (cart.isEmpty) throw PosException('الفاتورة فارغة، أضف منتجاً أو استخدم زر الحذف');
+    final allowance = <int, double>{};
+    for (final it in old.items) {
+      allowance[it.productId] = (allowance[it.productId] ?? 0) + it.stockUse;
+    }
+    final items = _saleItems(cart, stockAllowance: allowance, allowMissingSnapshot: true);
+    _checkDiscount(discount, items);
+    if (paid != null && (!paid.isFinite || paid < 0)) throw PosException('المبلغ المدفوع غير صحيح');
+    final net = money(items.fold<double>(0, (a, i) => a + i.lineTotal) - discount);
+    final isCredit = paid != null && paid < net - 0.004;
+    if (isCredit && customerId == null && customerName.trim().isEmpty && customerPhone.trim().isEmpty) {
+      throw PosException('ادخل اسم العميل أو رقم هاتفه للبيع بالأجل');
+    }
+    final resolved = _resolveEditCustomer(
+      customerId,
+      customerName,
+      customerPhone,
+      create: createCustomer,
+    );
+    final sameCustomer = resolved.customer?.id != null && resolved.customer!.id == old.customerId;
+    if (isCredit) {
+      // دين الفاتورة الأصلية مستبعد من الحساب، وفايض التحصيل القديم يفضل
+      // محسوب لو العميل هو نفسه علشان ما يتحسبش الدين مرتين.
+      _checkCreditLimit(
+        resolved.customer,
+        net - paid - (sameCustomer ? old.oldDebtCollected : 0),
+        excludeSaleNumber: old.number,
+      );
+    }
+    return Sale(
+      number: old.number,
+      date: old.date,
+      items: items,
+      discount: money(discount),
+      customerId: resolved.customer?.id,
+      customerName: resolved.name,
+      customerPhone: resolved.phone,
+      cashier: old.cashier,
+      paymentMethod: paymentMethod.trim(),
+      note: note.trim(),
+      // المدفوع هنا خاص بالفاتورة دي بس. أي فايض فوق قيمتها مش بيتحصّل من دين
+      // سابق أثناء التعديل، علشان ما يحصلش تحصيل مكرر لفايض اتسجل قبل كده.
+      paidAmount: isCredit ? money(paid) : null,
+      oldDebtCollected: sameCustomer ? old.oldDebtCollected : 0,
+    );
+  }
+
+  /// معاينة تعديل فاتورة موجودة بنفس رقمها وتاريخها، من غير حفظ أو تغيير مخزون.
+  Sale previewReplaceSale(
+    int number,
+    List<CartLine> cart, {
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+    String paymentMethod = '',
+    String note = '',
+  }) {
+    final old = _saleForEdit(number);
+    return _buildEditedSale(
+      old,
+      cart,
+      discount: discount,
+      customerId: customerId,
+      customerName: customerName,
+      customerPhone: customerPhone,
+      paid: paid,
+      paymentMethod: paymentMethod,
+      note: note,
+      createCustomer: false,
+    );
+  }
+
+  /// تعديل فاتورة كاملة من شبكة المنتجات والسلة: بنود وعميل وخصم ودفع وملاحظة،
+  /// مع الحفاظ على رقم الفاتورة وتاريخها والكاشير الأصلي. المخزون بيتحرك
+  /// بالفرق بس بين البنود القديمة والجديدة.
+  Sale replaceSale(
+    int number,
+    List<CartLine> cart, {
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+    String paymentMethod = '',
+    String note = '',
+  }) {
+    final old = _saleForEdit(number);
+    final updated = _buildEditedSale(
+      old,
+      cart,
+      discount: discount,
+      customerId: customerId,
+      customerName: customerName,
+      customerPhone: customerPhone,
+      paid: paid,
+      paymentMethod: paymentMethod,
+      note: note,
+      createCustomer: true,
+    );
+    final stockDelta = <int, double>{};
+    for (final it in old.items) {
+      stockDelta[it.productId] = (stockDelta[it.productId] ?? 0) + it.stockUse;
+    }
+    for (final it in updated.items) {
+      stockDelta[it.productId] = (stockDelta[it.productId] ?? 0) - it.stockUse;
+    }
+    stockDelta.forEach(_adjustStock);
+    final i = sales.indexWhere((s) => s.number == number);
+    sales[i] = updated;
+    final viaPermission = !actorIsManager ? ' (بإذن المدير)' : '';
+    addLog('تعديل فاتورة', 'فاتورة ${invoiceLabel(old.number)}: ${old.total} → ${updated.total}$viaPermission');
+    return updated;
+  }
+
+  /// المدير بس: فتح/قفل تعديل فاتورة للموظفين.
+  void setSaleEditOpen(int number, bool open) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يفتح أو يقفل تعديل الفاتورة');
+    final i = sales.indexWhere((s) => s.number == number);
+    if (open && returns.any((r) => r.saleNumber == number)) {
+      throw PosException('الفاتورة عليها مرتجعات، لا يمكن تعديلها');
+    }
     if (i < 0) throw PosException('الفاتورة غير موجودة');
     if (sales[i].editOpen == open) return;
     sales[i] = sales[i].withEditOpen(open);
-    addLog(open ? 'فتح تعديل فاتورة' : 'قفل تعديل فاتورة', 'فاتورة $number');
+    addLog(open ? 'فتح تعديل فاتورة' : 'قفل تعديل فاتورة', 'فاتورة ${invoiceLabel(number)}');
   }
 
   /// حذف فاتورة. لو عليها مرتجعات بتتحذف معاها في نفس العملية:
   /// - المخزون: بيرجع للمخزن اللي لسه مع العميل بس (المباع - المرتجع)، لأن المرتجع كان رجّع جزء قبل كده.
   /// - الفلوس: الفاتورة ومرتجعاتها بيتشالوا مع بعض، فدين العميل بيتحسب صح (دين الفاتورة - اللي نزل منه بالمرتجع).
   void deleteSale(int number) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يحذف الفاتورة');
     final i = sales.indexWhere((s) => s.number == number);
     if (i < 0) return;
     final gone = sales[i];
@@ -543,8 +750,8 @@ class PosData {
     addLog(
       related.isEmpty ? 'حذف فاتورة' : 'حذف فاتورة مع مرتجعاتها',
       related.isEmpty
-          ? 'فاتورة ${gone.number} بقيمة ${gone.total} - $who'
-          : 'فاتورة ${gone.number} بقيمة ${gone.total} - $who | مرتجعات اتحذفت معاها: ${related.length} بقيمة $refunded (رد نقدي $cashBack)',
+          ? 'فاتورة ${invoiceLabel(gone.number)} بقيمة ${gone.total} - $who'
+          : 'فاتورة ${invoiceLabel(gone.number)} بقيمة ${gone.total} - $who | مرتجعات اتحذفت معاها: ${related.length} بقيمة $refunded (رد نقدي $cashBack)',
     );
   }
 
@@ -642,9 +849,9 @@ class PosData {
   }
 
   /// بيرفض البيع بالأجل لو الدين بعد الفاتورة هيعدّي الحد الأقصى للعميل (لو متحدد).
-  void _checkCreditLimit(Customer? c, double due) {
+  void _checkCreditLimit(Customer? c, double due, {int? excludeSaleNumber}) {
     if (c == null || c.creditLimit <= 0) return;
-    final after = money(customerDebt(c.id) + due);
+    final after = money(customerDebt(c.id, excludeSaleNumber: excludeSaleNumber) + due);
     if (after > c.creditLimit + 0.004) {
       throw PosException('البيع ده هيخلّي دين ${c.name} $after، وده أكبر من حده الأقصى ${c.creditLimit}');
     }
@@ -663,8 +870,8 @@ class PosData {
 
   // ---------- ديون العملاء والتحصيل ----------
   /// المستحق على العميل = ديون فواتيره - المرتجعات اللي نزلت من الدين - اللي دفعه.
-  double customerDebt(int id) {
-    var debt = _customerFlow(id);
+  double customerDebt(int id, {int? excludeSaleNumber}) {
+    var debt = _customerFlow(id, excludeSaleNumber: excludeSaleNumber);
     for (final c in customers) {
       if (c.id == id) debt += c.openingBalance;
     }
@@ -672,10 +879,10 @@ class PosData {
   }
 
   /// حركة العميل (فواتير ومرتجعات ودفعات) من غير الرصيد المرحّل ومن غير تقريب لصفر.
-  double _customerFlow(int id) {
+  double _customerFlow(int id, {int? excludeSaleNumber}) {
     var debt = 0.0;
     for (final s in sales) {
-      if (s.customerId == id) debt += s.due - s.oldDebtCollected;
+      if (s.customerId == id && s.number != excludeSaleNumber) debt += s.due - s.oldDebtCollected;
     }
     for (final r in returns) {
       if (r.customerId == id) debt -= r.creditReduction;
@@ -892,6 +1099,7 @@ class PosData {
 
   /// [quantities] بنفس ترتيب بنود الفاتورة (0 = مفيش مرتجع من البند ده).
   SaleReturn addReturn(int saleNumber, List<double> quantities, {String note = '', String cashier = '', DateTime? now}) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يسجّل مرتجع');
     final sale = sales.where((s) => s.number == saleNumber).firstOrNull;
     if (sale == null) throw PosException('الفاتورة غير موجودة');
     if (quantities.length != sale.items.length) throw PosException('بيانات غير متطابقة');
@@ -948,7 +1156,7 @@ class PosData {
       note: note.trim(),
     );
     returns.insert(0, r);
-    addLog('مرتجع', 'فاتورة $saleNumber بقيمة $refund');
+    addLog('مرتجع', 'فاتورة ${invoiceLabel(saleNumber)} بقيمة $refund');
     return r;
   }
 
@@ -1116,7 +1324,7 @@ Shift? lastShift(String cashier) => shifts.where((s) => s.cashier == cashier).fi
       purchases: list('purchases', Purchase.fromJson),
       customers: list('customers', Customer.fromJson),
       users: list('users', AppUser.fromJson),
-      settings: AppSettings.fromJson(j['settings'] as Map<String, dynamic>),
+      settings: j['settings'] is Map<String, dynamic> ? AppSettings.fromJson(j['settings'] as Map<String, dynamic>) : AppSettings(),
       payments: list('payments', Payment.fromJson),
       debtAdds: list('debtAdds', DebtAdd.fromJson),
       suppliers: list('suppliers', Supplier.fromJson),
@@ -1126,8 +1334,8 @@ Shift? lastShift(String cashier) => shifts.where((s) => s.cashier == cashier).fi
       returns: list('returns', SaleReturn.fromJson),
       shifts: list('shifts', Shift.fromJson),
       logs: list('logs', LogEntry.fromJson),
-      nextId: (j['nextId'] as num).toInt(),
-      nextInvoice: (j['nextInvoice'] as num).toInt(),
+      nextId: (j['nextId'] as num?)?.toInt() ?? 1000,
+      nextInvoice: (j['nextInvoice'] as num?)?.toInt() ?? 1001,
     );
   }
 }

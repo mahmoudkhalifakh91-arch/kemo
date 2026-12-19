@@ -36,10 +36,31 @@ class _HomeScreenState extends State<HomeScreen> {
   /// بيسأل مرة واحدة في كل فتحة للتطبيق (لحد ما يتحدد السماح أو المنع).
   static bool _asked = false;
 
+  int? _lastEditingSaleNumber;
+
   @override
   void initState() {
     super.initState();
+    _lastEditingSaleNumber = widget.store.editingSaleNumber;
+    widget.store.addListener(_onStoreChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _askNotifications());
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChanged);
+    super.dispose();
+  }
+
+  /// فتح تعديل فاتورة يودّي لشبكة المنتجات، وحفظه أو إلغاؤه يرجّع للفواتير.
+  /// بنتحرك بس عند تغيّر حالة التعديل، فالمستخدم يقدر يتنقل بحرية أثناء التعديل.
+  void _onStoreChanged() {
+    final current = widget.store.editingSaleNumber;
+    if (current == _lastEditingSaleNumber) return;
+    final previous = _lastEditingSaleNumber;
+    _lastEditingSaleNumber = current;
+    if (!mounted) return;
+    setState(() => _tab = current != null ? 'sales' : (previous != null ? 'reports' : _tab));
   }
 
   Future<void> _askNotifications() async {
@@ -83,7 +104,7 @@ class _HomeScreenState extends State<HomeScreen> {
         'reports',
         manager ? 'التقارير' : 'الفواتير',
         Icons.description,
-        () => ReportsScreen(store: store),
+        () => ReportsScreen(store: store, onOpenSales: () => setState(() => _tab = 'sales')),
       ),
       if (manager) _Tab('analysis', 'تقارير المدة', Icons.bar_chart, () => AnalysisScreen(store: store)),
       _Tab('customers', 'العملاء', Icons.groups, () => CustomersScreen(store: store)),
@@ -278,12 +299,23 @@ class _NavPanel extends StatelessWidget {
                   Widget line(String label, String value, {Color? color, bool big = false}) => Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(label, style: TextStyle(color: Brand.navy100, fontSize: big ? 13 : 12, fontWeight: big ? FontWeight.w700 : FontWeight.w500)),
-                            Text(
-                              value,
-                              style: TextStyle(color: color ?? Brand.navy100, fontSize: big ? 16 : 13, fontWeight: big ? FontWeight.w800 : FontWeight.w700),
+                            Expanded(
+                              child: Text(
+                                label,
+                                style: TextStyle(color: Brand.navy100, fontSize: big ? 13 : 12, fontWeight: big ? FontWeight.w700 : FontWeight.w500),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: Text(
+                                  value,
+                                  style: TextStyle(color: color ?? Brand.navy100, fontSize: big ? 16 : 13, fontWeight: big ? FontWeight.w800 : FontWeight.w700),
+                                ),
+                              ),
                             ),
                           ],
                         ),
