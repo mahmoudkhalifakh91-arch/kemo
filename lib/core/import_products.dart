@@ -34,8 +34,16 @@ const importTemplateRows = [
 
 // ---------------------------------------------------------------- قراءة الملف
 
+const _maxImportBytes = 10 * 1024 * 1024; // 10 MB
+const _maxZipEntries = 200;
+const _maxZipUncompressed = 30 * 1024 * 1024; // 30 MB
+const _maxXmlEntryBytes = 15 * 1024 * 1024; // 15 MB
+
 /// بيقرا الملف (xlsx أو csv) ويرجّعه كجدول نصوص (صف = قائمة خلايا).
 List<List<String>> readTable(Uint8List bytes) {
+  if (bytes.length > _maxImportBytes) {
+    throw PosException('حجم الملف كبير جداً (الحد الأقصى 10 ميجا)');
+  }
   if (bytes.length >= 4 && bytes[0] == 0xD0 && bytes[1] == 0xCF) {
     throw PosException('الملف بصيغة xls القديمة. احفظه من Excel بصيغة xlsx أو csv وجرب تاني');
   }
@@ -44,9 +52,12 @@ List<List<String>> readTable(Uint8List bytes) {
   return table.where((r) => r.any((c) => c.isNotEmpty)).toList();
 }
 
+String _safeCharFromCode(int? code) =>
+    (code != null && code >= 0 && code <= 0x10FFFF) ? String.fromCharCode(code) : '';
+
 String _unescape(String s) => s
-    .replaceAllMapped(RegExp(r'&#x([0-9a-fA-F]+);'), (m) => String.fromCharCode(int.parse(m[1]!, radix: 16)))
-    .replaceAllMapped(RegExp(r'&#([0-9]+);'), (m) => String.fromCharCode(int.parse(m[1]!)))
+    .replaceAllMapped(RegExp(r'&#x([0-9a-fA-F]{1,8});'), (m) => _safeCharFromCode(int.tryParse(m[1]!, radix: 16)))
+    .replaceAllMapped(RegExp(r'&#([0-9]{1,8});'), (m) => _safeCharFromCode(int.tryParse(m[1]!)))
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
     .replaceAll('&quot;', '"')
@@ -86,9 +97,26 @@ List<List<String>> _readXlsx(Uint8List bytes) {
   } catch (_) {
     throw PosException('تعذر فتح الملف. تأكد إنه ملف Excel بصيغة xlsx');
   }
+  if (archive.files.length > _maxZipEntries) {
+    throw PosException('ملف Excel غير مدعوم أو يحتوي على عدد كبير جداً من الملفات الداخلية');
+  }
+  var totalUncompressed = 0;
+  for (final f in archive.files) {
+    if (!f.isFile) continue;
+    totalUncompressed += f.size;
+    if (totalUncompressed > _maxZipUncompressed) {
+      throw PosException('حجم ملف Excel بعد فك الضغط كبير جداً');
+    }
+  }
   String? text(String name) {
     for (final f in archive.files) {
-      if (f.isFile && f.name == name) return utf8.decode(f.content as List<int>, allowMalformed: true);
+      if (f.isFile && f.name == name) {
+        final raw = f.content as List<int>;
+        if (raw.length > _maxXmlEntryBytes) {
+          throw PosException('محتوى ملف Excel أكبر من الحد المسموح');
+        }
+        return utf8.decode(raw, allowMalformed: true);
+      }
     }
     return null;
   }

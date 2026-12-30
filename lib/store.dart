@@ -730,6 +730,9 @@ class PosStore extends ChangeNotifier
   String exportBackup() => jsonEncode(data.toJson());
 
   Future<void> restoreBackup(String raw) async {
+    if (user != null && user!.isManager != true) {
+      throw PosException('المدير بس يقدر يسترجع نسخة احتياطية');
+    }
     final PosData parsed;
     try {
       parsed = PosData.fromJson(jsonDecode(raw) as Map<String, dynamic>);
@@ -757,6 +760,9 @@ class PosStore extends ChangeNotifier
   }
 
   Future<void> clearAll() async {
+    if (user != null && user!.isManager != true) {
+      throw PosException('المدير بس يقدر يمسح كل البيانات');
+    }
     final s = sync;
     if (s != null && s.enabled) {
       // المزامنة شغالة: المدير بس يمسح من السيرفر والجهاز ده، وباقي الأجهزة تسحب من السيرفر

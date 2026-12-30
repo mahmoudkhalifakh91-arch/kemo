@@ -303,9 +303,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     ],
                   ),
                   Text(
-                    '${arDateTime(s.date)}  •  ${s.items.length} منتج'
+                    '${arDateTime(s.date)}'
                     '${s.customerName.isEmpty ? '' : '  •  ${s.customerName}'}  •  الكاشير: ${s.cashier}',
                   ),
+                  for (final it in s.items)
+                    Text(
+                      invoiceItemText(it.name, it.quantity, it.soldAs, it.unitLabel),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
                   if (manager)
                     Text(
                       'ربح: ${egp(s.profit)}',

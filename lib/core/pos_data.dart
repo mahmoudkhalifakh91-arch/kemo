@@ -181,6 +181,7 @@ class PosData {
   /// بيطابق الرقم والاسم، فأي صنف أو عميل اتعدّل اسمه أو اتضاف بعد كده مبيتمسحش.
   /// بيرجّع عدد العناصر اللي اتمسحت.
   int removeDemoData() {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يحذف البيانات التجريبية');
     final demo = PosData.sample();
     final demoProducts = {for (final p in demo.products) p.id: p.name};
     final demoCustomers = {for (final c in demo.customers) c.id: c.name};
@@ -354,6 +355,7 @@ class PosData {
 
   // ---------- المنتجات ----------
   void saveProduct(Product p) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يضيف أو يعدّل المنتجات');
     if (p.name.trim().isEmpty) throw PosException('ادخل اسم المنتج');
     if (p.stock < 0 ||
         p.minStock < 0 ||
@@ -397,6 +399,7 @@ class PosData {
   }
 
   void deleteProduct(int id) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يحذف المنتجات');
     final p = product(id);
     products.removeWhere((x) => x.id == id);
     if (p != null) addLog('حذف منتج', p.name);
@@ -978,6 +981,7 @@ class PosData {
     double? paid,
     DateTime? now,
   }) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يسجّل مشتريات');
     final p = product(productId);
     if (p == null ||
         !quantity.isFinite ||
@@ -1062,6 +1066,9 @@ class PosData {
       throw PosException('المديونية السابقة غير صحيحة');
     final i = customers.indexWhere((x) => x.id == c.id);
     if (i >= 0) {
+      if (!actorIsManager) {
+        throw PosException('المدير بس يقدر يعدّل بيانات العميل');
+      }
       final old = customers[i];
       if (setOpening && (c.openingBalance - old.openingBalance).abs() > 0.004) {
         addLog(
@@ -1075,6 +1082,9 @@ class PosData {
         ); // الرصيد المرحّل مش بيتعدّل من الشاشة
       }
     } else {
+      if (!actorIsManager && (c.openingBalance > 0 || c.creditLimit > 0)) {
+        throw PosException('المديونية السابقة والحد الأقصى للدين للمدير بس');
+      }
       customers.insert(0, c);
       if (c.openingBalance > 0.004)
         addLog('إضافة عميل بمديونية سابقة', '${c.name}: ${c.openingBalance}');
@@ -1095,6 +1105,7 @@ class PosData {
   }
 
   void deleteCustomer(int id) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يحذف العملاء');
     if (customerDebt(id) > 0.004)
       throw PosException('العميل عليه مديونية، حصّلها الأول');
     final c = customers.where((x) => x.id == id).firstOrNull;
@@ -1173,6 +1184,7 @@ class PosData {
     String cashier = '',
     DateTime? now,
   }) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يضيف دين يدوي');
     final c = customers.where((x) => x.id == customerId).firstOrNull;
     if (c == null) throw PosException('العميل غير موجود');
     if (!amount.isFinite || amount <= 0) throw PosException('ادخل مبلغ صحيح');
@@ -1193,6 +1205,7 @@ class PosData {
   }
 
   void deleteDebtAdd(int id) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يحذف دين مضاف');
     final a = debtAdds.where((x) => x.id == id).firstOrNull;
     if (a == null) return;
     debtAdds.removeWhere((x) => x.id == id);
@@ -1200,6 +1213,7 @@ class PosData {
   }
 
   void deletePayment(int id) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يحذف دفعة عميل');
     final p = payments.where((x) => x.id == id).firstOrNull;
     if (p == null) return;
     payments.removeWhere((x) => x.id == id);
@@ -1217,6 +1231,7 @@ class PosData {
   /// حفظ مورد جديد أو تعديله. المبلغ السابق المستحق له ([Supplier.openingBalance]) بيتسجّل للمورد الجديد،
   /// ولما نعدّل مورد موجود بيتغيّر بس لو [setOpening] = true (المدير بس من الشاشة).
   void saveSupplier(Supplier s, {bool setOpening = false}) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يضيف أو يعدّل الموردين');
     if (s.name.trim().isEmpty) throw PosException('ادخل اسم المورد');
     if (!s.openingBalance.isFinite || s.openingBalance < 0)
       throw PosException('المبلغ السابق غير صحيح');
@@ -1240,6 +1255,7 @@ class PosData {
   }
 
   void deleteSupplier(int id) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يحذف الموردين');
     if (purchases.any((p) => p.supplierId == id) ||
         supplierPayments.any((p) => p.supplierId == id) ||
         supplierDebtAdds.any((a) => a.supplierId == id)) {
@@ -1281,6 +1297,7 @@ class PosData {
     String cashier = '',
     DateTime? now,
   }) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يسجّل دفعة لمورد');
     final s = suppliers.where((x) => x.id == supplierId).firstOrNull;
     if (s == null) throw PosException('المورد غير موجود');
     if (!amount.isFinite || amount <= 0) throw PosException('ادخل مبلغ صحيح');
@@ -1307,6 +1324,7 @@ class PosData {
     String cashier = '',
     DateTime? now,
   }) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يضيف دين لمورد');
     final s = suppliers.where((x) => x.id == supplierId).firstOrNull;
     if (s == null) throw PosException('المورد غير موجود');
     if (!amount.isFinite || amount <= 0) throw PosException('ادخل مبلغ صحيح');
@@ -1327,6 +1345,7 @@ class PosData {
   }
 
   void deleteSupplierDebtAdd(int id) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يحذف دين مورد');
     final a = supplierDebtAdds.where((x) => x.id == id).firstOrNull;
     if (a == null) return;
     supplierDebtAdds.removeWhere((x) => x.id == id);
@@ -1334,6 +1353,7 @@ class PosData {
   }
 
   void deleteSupplierPayment(int id) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يحذف دفعة مورد');
     final p = supplierPayments.where((x) => x.id == id).firstOrNull;
     if (p == null) return;
     supplierPayments.removeWhere((x) => x.id == id);
@@ -1364,6 +1384,7 @@ class PosData {
   }
 
   void deleteExpense(int id) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يحذف مصروف');
     final e = expenses.where((x) => x.id == id).firstOrNull;
     if (e == null) return;
     expenses.removeWhere((x) => x.id == id);

@@ -64,7 +64,10 @@ Future<void> sharePdfBytes(BuildContext context, Uint8List bytes, String fileNam
   }
 }
 
-String _csvCell(String v) => '"${v.replaceAll('"', '""')}"';
+String _csvCell(String v) {
+  final safe = RegExp(r'^[=+\-@\t\r]').hasMatch(v) ? "'$v" : v;
+  return '"${safe.replaceAll('"', '""')}"';
+}
 
 /// ملف CSV بيتفتح في Excel (مع BOM علشان العربي يظهر صح).
 Future<void> saveCsv(BuildContext context, String fileName, List<List<String>> rows) async {

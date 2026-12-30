@@ -26,6 +26,10 @@ service cloud.firestore {
     function onlyChanges(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
+    // رقم محدود غير NaN
+    function boundedNumber(v, minV, maxV) {
+      return (v is int || v is float) && v >= minV && v <= maxV;
+    }
 
     // ===================== المستخدمين (زي ما هو) =====================
     // users/{uid}: username, role ('manager' | 'employee'), active (bool), shopId (string)
@@ -39,6 +43,9 @@ service cloud.firestore {
       allow create: if isActiveManager()
                     && request.resource.data.keys().hasOnly(['username', 'role', 'active', 'shopId'])
                     && request.resource.data.shopId == me().shopId
+                    && request.resource.data.username is string
+                    && request.resource.data.username.size() >= 3
+                    && request.resource.data.username.size() <= 30
                     && request.resource.data.role in ['manager', 'employee']
                     && request.resource.data.active == true;
 
@@ -46,7 +53,9 @@ service cloud.firestore {
       allow update: if isActiveManager()
                     && request.auth.uid != uid
                     && resource.data.shopId == me().shopId
-                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'role']);
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'role'])
+                    && request.resource.data.role in ['manager', 'employee']
+                    && request.resource.data.active is bool;
 
       // المدير بس يحذف مستخدم تاني في محله (حساب Authentication نفسه بيفضل)
       allow delete: if isActiveManager()
@@ -58,12 +67,15 @@ service cloud.firestore {
     // كل حاجة تحت shops/{shopId}. الحذف العادي علامة deleted، والحذف الحقيقي للمدير بس (زر "مسح كل البيانات"). الإعدادات مبتتحذفش.
     match /shops/{shopId} {
 
-      // الأصناف: الكل يقرا. المدير يعدّل أي حاجة، والموظف يعدّل المخزون بس (بيع/مرتجع).
+      // الأصناف: الكل يقرا. المدير يعدّل أي حاجة، والموظف يعدّل المخزون بس (بيع/تعديل فاتورة مفتوحة).
       match /products/{id} {
         allow read: if inShop(shopId);
         allow create: if managerOf(shopId);
         allow update: if managerOf(shopId)
-                      || (inShop(shopId) && onlyChanges(['stock', 'updatedAt']));
+                      || (inShop(shopId)
+                          && onlyChanges(['stock', 'updatedAt'])
+                          && boundedNumber(request.resource.data.stock, -10000, 10000000)
+                          && request.resource.data.updatedAt == request.time);
         allow delete: if managerOf(shopId);
       }
 
@@ -74,6 +86,7 @@ service cloud.firestore {
         allow read: if inShop(shopId);
         allow create: if managerOf(shopId)
                       || (inShop(shopId)
+                          && request.resource.data.get('deleted', false) == false
                           && request.resource.data.get('openingBalance', 0) == 0
                           && request.resource.data.get('creditLimit', 0) == 0);
         allow update: if managerOf(shopId);
@@ -85,16 +98,25 @@ service cloud.firestore {
       match /sales/{number} {
         allow read: if inShop(shopId);
         allow create: if inShop(shopId)
+                      && request.resource.data.number is int
+                      && request.resource.data.get('deleted', false) == false
+                      && request.resource.data.number > 0
                       && request.resource.data.number == int(number)
                       && request.resource.data.cashierUid == request.auth.uid
+                      && request.resource.data.cashier == me().username
                       && request.resource.data.items is list
                       && request.resource.data.items.size() > 0
                       && request.resource.data.items.size() <= 200
-                      && request.resource.data.get('editOpen', false) == false;
+                      && request.resource.data.items[0] is map
+                      && boundedNumber(request.resource.data.get('discount', 0), 0, 100000000)
+                      && boundedNumber(request.resource.data.get('oldDebtCollected', 0), 0, 100000000)
+                      && (request.resource.data.get('paidAmount', null) == null
+                          || boundedNumber(request.resource.data.paidAmount, 0, 100000000))
+                      && request.resource.data.get('editOpen', false) == false
+                      && request.resource.data.updatedAt == request.time;
         // المدير يعدّل أي حاجة. الموظف يعدّل بس لو المدير فاتح تعديل الفاتورة دي،
-        // ولازم يقفل editOpen في نفس الحفظ. التعديل من شبكة المنتجات والسلة،
-        // فمسموح يغيّر البنود والعميل والخصم والمدفوع وطريقة الدفع والملاحظة بس،
-        // وممنوع يغيّر رقم الفاتورة أو تاريخها أو الكاشير الأصلي.
+        // ولازم يقفل editOpen في نفس الحفظ. ممنوع تغيير رقم الفاتورة أو تاريخها أو الكاشير الأصلي،
+        // وممنوع تعديل oldDebtCollected إلا لو العميل نفسه اتغير وفي الحالة دي يتصفّر.
         allow update: if managerOf(shopId)
                       || (inShop(shopId)
                           && resource.data.get('editOpen', false) == true
@@ -102,6 +124,18 @@ service cloud.firestore {
                           && request.resource.data.items is list
                           && request.resource.data.items.size() > 0
                           && request.resource.data.items.size() <= 200
+                          && request.resource.data.items[0] is map
+                          && boundedNumber(request.resource.data.get('discount', 0), 0, 100000000)
+                          && (request.resource.data.get('paidAmount', null) == null
+                              || boundedNumber(request.resource.data.paidAmount, 0, 100000000))
+                          && (
+                            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['oldDebtCollected'])
+                            || (
+                              request.resource.data.get('customerId', null) != resource.data.get('customerId', null)
+                              && request.resource.data.oldDebtCollected == 0
+                            )
+                          )
+                          && request.resource.data.updatedAt == request.time
                           && onlyChanges([
                             'items', 'discount', 'paidAmount',
                             'customerId', 'customerName', 'customerPhone',
@@ -111,27 +145,40 @@ service cloud.firestore {
         allow delete: if managerOf(shopId);
       }
 
-      // تحصيلات العملاء والمصروفات والمرتجعات: الكل يسجّل، المدير بس يعدّل/يلغي.
+      // تحصيلات العملاء والمصروفات: الكل يسجّل (باسمه ومبلغ موجب)، والمدير بس يعدّل/يلغي.
       match /payments/{id} {
         allow read: if inShop(shopId);
-        allow create: if inShop(shopId) && request.resource.data.cashierUid == request.auth.uid;
+        allow create: if managerOf(shopId)
+                      || (inShop(shopId)
+                          && request.resource.data.get('deleted', false) == false
+                          && request.resource.data.cashierUid == request.auth.uid
+                          && request.resource.data.cashier == me().username
+                          && boundedNumber(request.resource.data.amount, 0.001, 100000000)
+                          && request.resource.data.updatedAt == request.time);
         allow update: if managerOf(shopId);
         allow delete: if managerOf(shopId);
       }
-      // ديون العملاء المضافة يدويًا: المدير بس.
+      // ديون العملاء المضافة يدويًا: القراءة للكل (لحساب مديونية العميل وحد الدين)، والإضافة والتعديل والحذف للمدير بس.
       match /debtAdds/{id} {
         allow read: if inShop(shopId);
         allow create, update, delete: if managerOf(shopId);
       }
       match /expenses/{id} {
         allow read: if inShop(shopId);
-        allow create: if inShop(shopId) && request.resource.data.cashierUid == request.auth.uid;
+        allow create: if managerOf(shopId)
+                      || (inShop(shopId)
+                          && request.resource.data.get('deleted', false) == false
+                          && request.resource.data.cashierUid == request.auth.uid
+                          && request.resource.data.cashier == me().username
+                          && boundedNumber(request.resource.data.amount, 0.001, 100000000)
+                          && request.resource.data.updatedAt == request.time);
         allow update: if managerOf(shopId);
         allow delete: if managerOf(shopId);
       }
+      // المرتجعات: الكل يقرا (لحساب صافي المديونية)، لكن الإنشاء والتعديل والحذف للمدير بس (مطابق لـ addReturn في التطبيق).
       match /returns/{id} {
         allow read: if inShop(shopId);
-        allow create: if inShop(shopId) && request.resource.data.cashierUid == request.auth.uid;
+        allow create: if managerOf(shopId);
         allow update: if managerOf(shopId);
         allow delete: if managerOf(shopId);
       }
@@ -140,22 +187,35 @@ service cloud.firestore {
       match /shifts/{id} {
         allow read: if managerOf(shopId)
                     || (inShop(shopId) && resource.data.cashierUid == request.auth.uid);
-        allow create: if inShop(shopId) && request.resource.data.cashierUid == request.auth.uid;
+        allow create: if managerOf(shopId)
+                      || (inShop(shopId)
+                          && request.resource.data.get('deleted', false) == false
+                          && request.resource.data.cashierUid == request.auth.uid
+                          && request.resource.data.cashier == me().username
+                          && boundedNumber(request.resource.data.get('opening', 0), 0, 100000000)
+                          && boundedNumber(request.resource.data.get('counted', 0), 0, 100000000)
+                          && request.resource.data.updatedAt == request.time);
         allow update: if false;
         allow delete: if managerOf(shopId);
       }
 
       // سجل النشاط: الكل يكتب، المدير بس يقرا.
-      // الموظف لازم ينسب العملية لنفسه بالاسم والـ UID، فما يقدرش يكتب اسم
-      // مستخدم تاني أو اسم اللي فاتح الشاشة. المدير يقدر يرفع سجلات قديمة أو
-      // مسترجعة من نسخة احتياطية بهوية منفّذها الأصلي.
+      // الموظف لازم ينسب العملية لنفسه بالاسم والـ UID والصلاحية ووقت السيرفر،
+      // فما يقدرش يزوّر اسم مستخدم تاني أو صلاحية مدير.
       match /logs/{id} {
         allow read: if managerOf(shopId);
         allow create: if managerOf(shopId)
                       || (inShop(shopId)
+                          && request.resource.data.get('deleted', false) == false
                           && request.resource.data.cashierUid == request.auth.uid
                           && request.resource.data.get('userUid', request.auth.uid) == request.auth.uid
-                          && request.resource.data.user == me().username);
+                          && request.resource.data.user == me().username
+                          && request.resource.data.get('actorRole', '') in ['', 'موظف', 'employee']
+                          && request.resource.data.action is string
+                          && request.resource.data.action.size() <= 200
+                          && request.resource.data.get('details', '') is string
+                          && request.resource.data.get('details', '').size() <= 2000
+                          && request.resource.data.updatedAt == request.time);
         allow update: if false;
         allow delete: if managerOf(shopId);
       }
@@ -178,32 +238,39 @@ service cloud.firestore {
         allow delete: if managerOf(shopId);
       }
 
-      // علامات العمليات: كل طلب مزامنة بيسجّل علامة، وباقي نسخ التطبيق بتسأل عليها
-      // علشان تعرف إيه المستندات اللي اتغيّرت. حقل device قيمته هوية نسخة التشغيل
-      // المؤقتة (مش حرف جهاز)، والعلامة بتتكتب مرة واحدة وبعدين متتغيرش.
+      // علامات العمليات: كل طلب مزامنة بيسجّل علامة، وباقي نسخ التطبيق بتسأل عليها.
+      // لازم at يساوي وقت السيرفر (request.time) علشان محدش يعطّل المزامنة بتاريخ مستقبلي.
       match /ops/{opId} {
         allow read: if inShop(shopId);
         allow create: if inShop(shopId)
                       && request.resource.data.keys().hasOnly(['device', 'uid', 'paths', 'at'])
-                      && request.resource.data.uid == request.auth.uid;
+                      && request.resource.data.uid == request.auth.uid
+                      && request.resource.data.at == request.time
+                      && request.resource.data.device is string
+                      && request.resource.data.device.size() <= 80
+                      && request.resource.data.paths is list
+                      && request.resource.data.paths.size() <= 200;
         allow update: if false;
         allow delete: if managerOf(shopId);
       }
 
       // عدّاد أرقام الفواتير القصيرة: كل جهاز بيحجز بلوك أرقام مرة واحدة،
-      // والعدّاد ما يرجعش لورا أبداً علشان رقم فاتورة ما يتكررش.
+      // والعدّاد ما يرجعش لورا أبداً وله سقف أقصى علشان محدش يستهلك الأرقام.
       match /counters/invoice {
         allow read: if inShop(shopId);
         allow create: if inShop(shopId)
                       && request.resource.data.keys().hasOnly(['next', 'updatedAt'])
                       && request.resource.data.next is int
                       && request.resource.data.next >= 1001
-                      && request.resource.data.next <= 10000000;
+                      && request.resource.data.next <= 10000000
+                      && request.resource.data.updatedAt == request.time;
         allow update: if inShop(shopId)
                       && onlyChanges(['next', 'updatedAt'])
                       && request.resource.data.next is int
                       && request.resource.data.next > resource.data.next
-                      && request.resource.data.next <= resource.data.next + 10000;
+                      && request.resource.data.next <= resource.data.next + (me().role == 'manager' ? 10000 : 1000)
+                      && request.resource.data.next <= 10000000
+                      && request.resource.data.updatedAt == request.time;
         allow delete: if managerOf(shopId);
       }
 

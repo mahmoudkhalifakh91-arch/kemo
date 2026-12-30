@@ -73,3 +73,9 @@ int? parseInt(String s) {
 
 /// اسم الشهر والسنة: يناير ٢٠٢٧.
 String arMonthYear(int year, int month) => '${_months[(month - 1).clamp(0, 11)]} ${arabicDigits('$year')}';
+
+/// سطر الصنف في قائمة الفواتير: "عدد 2 مارش سوزوكي"، أو "1.5 كجم سلك" للي بيتباع بالوزن/المتر.
+String invoiceItemText(String name, num quantity, String soldAs, String unitLabel) {
+  final byCount = soldAs == 'unit' && unitLabel != 'كجم' && unitLabel != 'متر';
+  return byCount ? 'عدد ${num2(quantity)} $name' : '${num2(quantity)} $unitLabel $name';
+}

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:crypto/crypto.dart' show sha256;
+import 'package:crypto/crypto.dart' show Hmac, sha256;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -552,7 +552,8 @@ class AuthService {
     } on _FbError catch (e) {
       switch (e.code) {
         case 'EMAIL_NOT_FOUND':
-          throw PosException('الإيميل ده مش مسجل');
+          // رسالة موحدة لمنع معرفة الإيميلات المسجلة
+          return;
         case 'INVALID_EMAIL':
           throw PosException('الإيميل مكتوب غلط');
         case 'TOO_MANY_ATTEMPTS_TRY_LATER':
@@ -612,10 +613,41 @@ class AuthService {
 
   // ---------- الدخول من غير نت (بعد ما تكون دخلت على الجهاز ده أونلاين قبل كده) ----------
 
+  static const int _pbkdf2Iterations = 50000;
+  static const Duration _offlineCacheMaxAge = Duration(days: 3);
+  static const Duration _rateLimitCacheMaxAge = Duration(hours: 24);
+
   static String _ck(String email) => email.trim().toLowerCase();
 
-  static String _credHash(String salt, String password) =>
+  /// PBKDF2-HMAC-SHA256 (مشتق من كلمة المرور مع salt) لتصعيب كسر كلمات المرور محلياً.
+  static String _pbkdf2Hash(String salt, String password, int iterations) {
+    final hmac = Hmac(sha256, utf8.encode(password));
+    // block index 1 (big-endian uint32)
+    final saltBlock = [...utf8.encode(salt), 0, 0, 0, 1];
+    var u = hmac.convert(saltBlock).bytes;
+    final dk = List<int>.from(u);
+    for (var i = 1; i < iterations; i++) {
+      u = hmac.convert(u).bytes;
+      for (var j = 0; j < dk.length; j++) {
+        dk[j] ^= u[j];
+      }
+    }
+    return base64UrlEncode(dk);
+  }
+
+  static String _legacyCredHash(String salt, String password) =>
       sha256.convert(utf8.encode('$salt:$password')).toString();
+
+  static bool _constantTimeEquals(String a, String b) {
+    final ab = utf8.encode(a);
+    final bb = utf8.encode(b);
+    if (ab.length != bb.length) return false;
+    var diff = 0;
+    for (var i = 0; i < ab.length; i++) {
+      diff |= ab[i] ^ bb[i];
+    }
+    return diff == 0;
+  }
 
   Map<String, dynamic> _creds() {
     final raw = _prefs.getString(_credKey);
@@ -627,8 +659,8 @@ class AuthService {
     }
   }
 
-  /// بعد كل دخول ناجح أونلاين: نحفظ هاش كلمة المرور (مش الكلمة نفسها) وبيانات الحساب والجلسة،
-  /// علشان لو عملت خروج ودخول تاني والنت فاصل تعرف تدخل.
+  /// بعد كل دخول ناجح أونلاين: نحفظ هاش PBKDF2 لكلمة المرور (مش الكلمة ولا الـ refreshToken)
+  /// وبيانات العرض فقط، علشان لو المستخدم عمل خروج ما يفضلش توكن حي محفوظ على الجهاز.
   Future<void> _cacheCred(
     String email,
     String password,
@@ -641,9 +673,10 @@ class AuthService {
     final all = _creds();
     all[_ck(email)] = {
       'salt': salt,
-      'hash': _credHash(salt, password),
+      'hash': _pbkdf2Hash(salt, password, _pbkdf2Iterations),
+      'iter': _pbkdf2Iterations,
+      'cachedAt': DateTime.now().millisecondsSinceEpoch,
       'profile': {...profile, 'uid': s.uid},
-      'session': s.toJson(),
     };
     await _prefs.setString(_credKey, jsonEncode(all));
   }
@@ -654,21 +687,37 @@ class AuthService {
       await _prefs.setString(_credKey, jsonEncode(all));
   }
 
-  /// دخول من غير نت: بنتأكد من كلمة المرور على النسخة المحلية، وبنرجّع الجلسة المحفوظة
-  /// (بتتجدد لوحدها لما النت يرجع، ولو الحساب اتوقف في الوقت ده المراجعة هتخرّجه).
-  Future<AppUser> _offlineSignIn(String email, String password) async {
+  /// دخول من غير نت: بنتأكد من كلمة المرور على النسخة المحلية (مع مدة صلاحية)،
+  /// ومبنحفظش أو بنرجّع refreshToken بعد الخروج. عند رجوع النت/انتهاء التوقف المستخدم يدخل أونلاين للمزامنة.
+  Future<AppUser> _offlineSignIn(
+    String email,
+    String password, {
+    Duration maxAge = _offlineCacheMaxAge,
+  }) async {
     final noCache = PosException(
       'تعذّر الاتصال بالإنترنت. أول تسجيل دخول على الجهاز يحتاج نت',
     );
     final c = _creds()[_ck(email)];
     if (c is! Map) throw noCache;
     try {
-      if (_credHash('${c['salt']}', password) != c['hash'])
+      final cachedAtMs = (c['cachedAt'] as num?)?.toInt();
+      if (cachedAtMs != null) {
+        final age = DateTime.now().difference(
+          DateTime.fromMillisecondsSinceEpoch(cachedAtMs),
+        );
+        if (age > maxAge) {
+          throw PosException('انتهت صلاحية الدخول الأوفلاين، اتصل بالإنترنت وسجّل دخول');
+        }
+      }
+      final salt = '${c['salt'] ?? ''}';
+      final expected = '${c['hash'] ?? ''}';
+      final iter = (c['iter'] as num?)?.toInt();
+      final computed = (iter != null && iter > 1)
+          ? _pbkdf2Hash(salt, password, iter)
+          : _legacyCredHash(salt, password);
+      if (!_constantTimeEquals(computed, expected))
         throw PosException('بيانات الدخول غير صحيحة');
-      final session = _Session.decode(jsonEncode(c['session']));
-      if (session == null) throw noCache;
       final profile = (c['profile'] as Map).cast<String, dynamic>();
-      await _saveSession(session);
       await _prefs.setString(_profileKey, jsonEncode(profile));
       return _toUser(profile);
     } on PosException {
@@ -759,7 +808,11 @@ class AuthService {
         // ولو الدخول نفسه اتوقف مؤقتاً، ادخل بالنسخة المحلية لو الجهاز
         // ده سجّل دخول بنجاح قبل كده وكلمة المرور مطابقة.
         try {
-          return await _offlineSignIn(email, password);
+          return await _offlineSignIn(
+            email,
+            password,
+            maxAge: _rateLimitCacheMaxAge,
+          );
         } on PosException {
           if (stored) await signOut();
           throw PosException(
@@ -832,15 +885,20 @@ class AuthService {
   }
 
   Future<void> signOut() async {
-    final s = _session;
-    if (s != null) {
-      // نحدّث الجلسة في النسخة المحلية علشان الدخول الجاي (حتى من غير نت) يكمّل المزامنة
-      final all = _creds();
-      final e = all[_ck(s.email)];
-      if (e is Map) {
-        all[_ck(s.email)] = {...e, 'session': s.toJson()};
-        await _prefs.setString(_credKey, jsonEncode(all));
+    // نشيل أي توكنات قديمة (session/refreshToken) محفوظة جوه كاش الأوفلاين
+    // علشان بعد تسجيل الخروج ما يفضلش أي توكن حي على الجهاز/المتصفح.
+    final all = _creds();
+    var changed = false;
+    all.forEach((k, v) {
+      if (v is Map && v.containsKey('session')) {
+        final copy = Map<String, dynamic>.of(v.cast<String, dynamic>());
+        copy.remove('session');
+        all[k] = copy;
+        changed = true;
       }
+    });
+    if (changed) {
+      await _prefs.setString(_credKey, jsonEncode(all));
     }
     await _prefs.remove(_profileKey);
     await _saveSession(null);

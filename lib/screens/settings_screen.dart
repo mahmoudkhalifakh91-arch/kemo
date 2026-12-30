@@ -67,6 +67,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       toast(context, 'حجم الصورة لازم يكون أقل من 500 كيلوبايت', error: true);
       return;
     }
+    final isPng = bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47;
+    final isJpg = bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF;
+    if (!isPng && !isJpg) {
+      toast(context, 'الملف ده مش صورة PNG أو JPG صالحة', error: true);
+      return;
+    }
     widget.store.mutate((d) => d.settings.storeLogo = base64Encode(bytes));
   }
 
@@ -151,7 +164,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         const SectionTitle('لوجو المحل (علامة مائية في الفاتورة)'),
-        if (logo.isNotEmpty) Center(child: Image.memory(base64Decode(logo), height: 100)),
+        if (logo.isNotEmpty)
+          Builder(
+            builder: (_) {
+              try {
+                return Center(child: Image.memory(base64Decode(logo), height: 100));
+              } catch (_) {
+                return const SizedBox.shrink();
+              }
+            },
+          ),
         Wrap(
           spacing: 8,
           children: [
@@ -198,7 +220,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ],
-        if (store.user?.isManager ?? true) ...[
+        if (store.user?.isManager ?? false) ...[
           const SectionTitle('البيانات التجريبية'),
           Align(
             alignment: AlignmentDirectional.centerStart,

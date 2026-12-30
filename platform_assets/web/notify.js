@@ -34,7 +34,7 @@ window.khalifaShareFile = function (bytes, name, mime, text) {
   return Promise.resolve('unsupported');
 };
 
-window.khalifaOpenUrl = function (url) { window.open(url, '_blank'); };
+window.khalifaOpenUrl = function (url) { window.open(url, '_blank', 'noopener,noreferrer'); };
 
 // ---------- قراءة الباركود بالكاميرا ----------
 window.khalifaScanBarcode = function () {
@@ -68,6 +68,9 @@ window.khalifaScanBarcode = function () {
       if (window.ZXing) return cb(true);
       var s = document.createElement('script');
       s.src = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
+      s.integrity = 'sha384-BzBxP10ZE72aitqj5UMmUsbKFliP/DZqA8Wq+BNNhlIJDGoEd1tpkMYXOg9+n6sB';
+      s.crossOrigin = 'anonymous';
+      s.referrerPolicy = 'no-referrer';
       s.onload = function () { cb(!!window.ZXing); };
       s.onerror = function () { cb(false); };
       document.head.appendChild(s);

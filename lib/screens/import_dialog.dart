@@ -50,6 +50,10 @@ class _ImportDialogState extends State<_ImportDialog> {
         if (mounted) setState(() => _busy = false);
         return;
       }
+      final size = await f.length();
+      if (size > 10 * 1024 * 1024) {
+        throw PosException('حجم الملف كبير جداً (الحد الأقصى 10 ميجا)');
+      }
       final bytes = await f.readAsBytes();
       final preview = parseProducts(readTable(bytes), widget.store.data);
       if (!mounted) return;
